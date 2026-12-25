@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.png" width="820" alt="The map of a small web shop, with the price of its Kubernetes cluster taken apart on the right">
+  <img src="docs/images/light.png" width="820" alt="The map of a small web shop, with the price of its Kubernetes cluster taken apart on the right">
 </p>
 
 **249** Terraform examples from HashiCorp and **1,617** Bicep and ARM files from Microsoft read
@@ -85,7 +85,7 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
   turn that off under "Picture on save".
 
 <p align="center">
-  <img src="docs/images/light.png" width="820" alt="The same panel in light">
+  <img src="docs/images/dark.png" width="820" alt="The same panel in dark">
 </p>
 
 ## Prices
