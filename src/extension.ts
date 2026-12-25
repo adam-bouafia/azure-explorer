@@ -29,6 +29,39 @@ async function change(key: string, value: any, context: vscode.ExtensionContext)
     await settings().update(key, value, inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
 }
 
+type MenuItem = vscode.QuickPickItem & { key?: string; command?: string };
+/** Behind the icon in the status bar: the map and every setting. Comes back after each setting, until Esc. */
+async function menu(context: vscode.ExtensionContext) {
+    for (;;) {
+        const shown = (key: string, p: Property) => {
+            const value = settings().get<any>(key);
+            return p.enum ? options(key, context).find(o => o.value === value)?.label ?? String(value) : p.type === 'boolean' ? value ? 'on' : 'off' : Array.isArray(value) ? value.join(', ') : value;
+        };
+        const items: MenuItem[] = [
+            { label: '$(azure-explorer) Show map', command: 'generate' }, { label: '$(file-media) Save map as PNG', command: 'exportPNG' }, { label: '$(file-code) Save map as SVG', command: 'exportSVG' },
+            ...sections(context).flatMap(({ title, properties }): MenuItem[] => [
+                { label: title, kind: vscode.QuickPickItemKind.Separator },
+                ...Object.entries(properties).filter(([, p]) => p.type !== 'object').map(([id, p]) => ({ label: p.description, description: shown(id.slice(PREFIX.length), p), key: id.slice(PREFIX.length) }))
+            ])
+        ];
+        const pick = await vscode.window.showQuickPick(items, { title: 'Azure Explorer', placeHolder: 'Open the map or change a setting', matchOnDescription: true });
+        if (pick?.command) { await vscode.commands.executeCommand(`azure-explorer.${pick.command}`); }
+        if (!pick?.key) { return; }
+        const value = await ask(pick.key, context);
+        if (value !== undefined) { await change(pick.key, value, context); }
+    }
+}
+
+/** The new value of a setting, or undefined after Esc. */
+async function ask(key: string, context: vscode.ExtensionContext): Promise<any> {
+    const p = property(key, context)!, now = settings().get<any>(key);
+    if (p.type === 'boolean') { return !now; }
+    if (p.enum) { return (await vscode.window.showQuickPick(options(key, context).map(o => ({ ...o, description: o.value === now ? 'now' : '' })), { title: p.description }))?.value; }
+    const many = p.type === 'array';
+    const text = await vscode.window.showInputBox({ title: p.description, prompt: many ? 'Separate with commas' : undefined, value: many ? now.join(', ') : now });
+    return many ? text?.split(',').map(s => s.trim()).filter(Boolean) : text?.trim();
+}
+
 /** "shop/infra": the project's folder, starting at the workspace folder. */
 const label = (dir: string) => {
     const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(dir));
@@ -45,8 +78,17 @@ export function activate(context: vscode.ExtensionContext) {
     const command = (name: string, work: (...args: any[]) => Promise<void>) => context.subscriptions.push(vscode.commands.registerCommand(`azure-explorer.${name}`, run(work)));
     command('generate', async (file?: vscode.Uri) => { const dir = (file?.fsPath && projectOf(file.fsPath)) || await pickRoot(); if (dir) { await explorer.open(dir); } });
     command('generateFromFolder', async (at?: vscode.Uri) => { const dir = at && isAzureFile(at.fsPath) ? projectOf(at.fsPath) : await pickRoot(at?.fsPath); if (dir) { await explorer.open(dir); } });
+    command('menu', () => menu(context));
     command('exportPNG', async () => explorer.export('png'));
     command('exportSVG', async () => explorer.export('svg'));
+
+    const status = vscode.window.createStatusBarItem('azure-explorer', vscode.StatusBarAlignment.Right);
+    status.name = 'Azure Explorer';
+    status.text = '$(azure-explorer) Azure Explorer';
+    status.tooltip = 'Open the Azure map or change its settings';
+    status.command = 'azure-explorer.menu';
+    status.show();
+    context.subscriptions.push(status);
 
     let timer: NodeJS.Timeout | undefined;
     context.subscriptions.push(

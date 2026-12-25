@@ -2,6 +2,15 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- Azure Explorer in the status bar: click it to open the map or change any setting, the theme included
+
+### Changed
+- Prices are in the normal text colour and the bars that show each share are blue. Green looked like
+  good news, while a price is just a price; red and amber still mark findings
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

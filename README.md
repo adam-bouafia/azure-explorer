@@ -26,7 +26,7 @@
 
 **249** Terraform examples from HashiCorp and **1,617** Bicep and ARM files from Microsoft read
 without an error · **17,004** prices built in for offline use · **21** currencies · the example above
-priced and drawn in about **40 ms** offline · **173** tests. How prices are checked: [Prices](#prices).
+priced and drawn in about **40 ms** offline · **174** tests. How prices are checked: [Prices](#prices).
 
 ---
 
@@ -46,9 +46,14 @@ Then open a folder with Terraform, Bicep or ARM files and use one of these:
 | Where | What |
 | --- | --- |
 | **The `{ }` icon in the left bar** | Pick a project, open its map, and change every setting |
+| **Azure Explorer in the status bar** | Open the map, save it, or change any setting, such as the theme or the currency |
 | **The same icon above an open file** | Open the map of the project that file belongs to: `.tf`, `.tfvars`, `.bicep`, `.bicepparam` or an ARM template |
 | **Right-click on a file or folder** | "Show on the Azure map" |
 | **Command palette** | "Azure Explorer: Show map", "Save map as PNG", "Save map as SVG" |
+
+<p align="center">
+  <img src="docs/images/menu.png" width="600" alt="The menu behind the status bar icon: open or save the map, currency, theme and the other settings">
+</p>
 
 No project at hand? Open [`example/`](example/), the shop in the picture.
 
@@ -57,7 +62,6 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
 ## What it does
 
 <p align="center">
-  <img src="docs/images/settings.png" width="225" alt="The side view with the currency and the other settings">
   <img src="docs/images/receipt.png" width="270" alt="The price of a cluster, line by line">
   <img src="docs/images/findings.png" width="270" alt="The list of findings, most serious first">
 </p>
