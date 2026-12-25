@@ -115,3 +115,11 @@ test('the panel replaces every colour it takes from VS Code when its light or da
     assert.equal(blocks.length, 2);
     for (const block of blocks) { assert.deepEqual([...used].filter(name => !block.includes(`${name}:`)), []); }
 });
+
+test('writes prices in the text colour: green would read as good news', async () => {
+    const p = loadProject(example), cost = await estimate(p, { snapshotFile: path.join(__dirname, 'fixtures', 'prices.json.gz'), live: false, currency: 'USD' });
+    const svg = render(layout(buildGraph(p, cost, [], { ...options, showCost: true })), { palette: LIGHT, title: 'Shop', estimate: cost });
+    const prices = [...svg.matchAll(/fill="(#\w+)"[^>]*>\$[\d,.]+/g)].map(m => m[1]);
+    assert.ok(prices.length > 3);
+    assert.deepEqual([...new Set(prices)], [LIGHT.ink]);
+});

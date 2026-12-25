@@ -4,14 +4,14 @@ import { Layout, CELL } from './layout';
 import { FONT, fit, textWidth } from './font';
 import { iconSvg } from './icons';
 
-interface Palette { paper: string; ink: string; soft: string; groupFill: string; groupLine: string; netFill: string; netLine: string; subnetFill: string; subnetLine: string; line: string; money: string; track: string; warn: string; bad: string; onMark: string }
+interface Palette { paper: string; ink: string; soft: string; groupFill: string; groupLine: string; netFill: string; netLine: string; subnetFill: string; subnetLine: string; line: string; share: string; track: string; warn: string; bad: string; onMark: string }
 export const LIGHT: Palette = {
     paper: '#ffffff', ink: '#16212c', soft: '#566675', groupFill: '#f4f6f8', groupLine: '#b4c0cb', netFill: '#e6f1fb', netLine: '#5a9fd8', subnetFill: '#ffffff', subnetLine: '#a3c8e8',
-    line: '#7d8e9d', money: '#0a7350', track: '#d5dde4', warn: '#a35b00', bad: '#c0272d', onMark: '#ffffff'
+    line: '#7d8e9d', share: '#3f83b8', track: '#d5dde4', warn: '#a35b00', bad: '#c0272d', onMark: '#ffffff'
 };
 export const DARK: Palette = {
     paper: '#151c23', ink: '#e9eff4', soft: '#a1b0bd', groupFill: '#1d262f', groupLine: '#465666', netFill: '#16304a', netLine: '#4486bd', subnetFill: '#1a2530', subnetLine: '#37648a',
-    line: '#7f91a1', money: '#63cfa3', track: '#36434f', warn: '#eab05c', bad: '#ff8a8a', onMark: '#151c23'
+    line: '#7f91a1', share: '#5a9fd8', track: '#36434f', warn: '#eab05c', bad: '#ff8a8a', onMark: '#151c23'
 };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -57,10 +57,10 @@ export function render(layout: Layout, { palette: c, title, estimate }: RenderOp
         if (node.fact) { lines.push(text(mid, y, 12, c.soft, fit(node.fact, p.w, 12), middle)); y += 16; }
         if (node.status === 'priced') {
             const share = total ? node.monthly / total : 0;
-            lines.push(text(mid, y + 1, 14, c.money, money(node.monthly, estimate!.currency), `${bold} ${middle}`)
-                + `<rect x="${n(mid - 40)}" y="${n(y + 7)}" width="80" height="4" fill="${c.track}"/><rect x="${n(mid - 40)}" y="${n(y + 7)}" width="${n(80 * share)}" height="4" fill="${c.money}"/>`);
+            lines.push(text(mid, y + 1, 14, c.ink, money(node.monthly, estimate!.currency), `${bold} ${middle}`)
+                + `<rect x="${n(mid - 40)}" y="${n(y + 7)}" width="80" height="4" fill="${c.track}"/><rect x="${n(mid - 40)}" y="${n(y + 7)}" width="${n(80 * share)}" height="4" fill="${c.share}"/>`);
         } else if (node.status === 'usage' || node.status === 'unpriced') {
-            lines.push(text(mid, y, 12, node.status === 'usage' ? c.money : c.warn, node.status === 'usage' ? 'billed by use' : 'price unknown', middle));
+            lines.push(text(mid, y, 12, node.status === 'usage' ? c.soft : c.warn, node.status === 'usage' ? 'billed by use' : 'price unknown', middle));
         }
         let mark = '';
         if (node.severity) {
@@ -76,7 +76,7 @@ export function render(layout: Layout, { palette: c, title, estimate }: RenderOp
     if (title) {
         header = text(32, 46, 26, c.ink, fit(title, width - 330, 26, true), bold);
         if (estimate) {
-            header += text(width - 32, 46, 26, c.money, `${money(estimate.monthly, estimate.currency)} per month`, `${bold} text-anchor="end"`)
+            header += text(width - 32, 46, 26, c.ink, `${money(estimate.monthly, estimate.currency)} per month`, `${bold} text-anchor="end"`)
                 + text(width - 32, 66, 13, c.soft, summary(estimate), 'text-anchor="end"');
         }
     }

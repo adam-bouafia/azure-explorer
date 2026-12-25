@@ -5,9 +5,9 @@ body {
   --map: 'Barlow Semi Condensed', var(--vscode-font-family), sans-serif;
   --line: var(--vscode-panel-border, rgba(128, 128, 128, .35));
   --soft: var(--vscode-descriptionForeground);
-  --money: #0a7350; --track: rgba(10, 115, 80, .13); --bad: #c0272d; --warn: #a35b00; --paper: #fff; --pick: #0f6cbd;
+  --track: rgba(63, 131, 184, .16); --bad: #c0272d; --warn: #a35b00; --paper: #fff; --pick: #0f6cbd;
 }
-.dark body { --money: #63cfa3; --track: rgba(99, 207, 163, .15); --bad: #ff8a8a; --warn: #eab05c; --paper: #151c23; --pick: #6cb6f0; color-scheme: dark; }
+.dark body { --track: rgba(90, 159, 216, .2); --bad: #ff8a8a; --warn: #eab05c; --paper: #151c23; --pick: #6cb6f0; color-scheme: dark; }
 .light body { color-scheme: light; }
 /* Light chosen in a dark VS Code, or the other way round: our own colours in place of the editor's. */
 .light body:is(.vscode-dark, .vscode-high-contrast:not(.vscode-high-contrast-light)) {
@@ -59,8 +59,8 @@ button, input, select { font: inherit; color: inherit; }
 /* Ledger */
 #ledger { display: flex; flex: 0 0 clamp(300px, 34%, 420px); flex-direction: column; min-width: 0; border-left: 1px solid var(--line); background: var(--vscode-sideBar-background, transparent); }
 #ledger header { padding: 14px 16px 12px; }
-#total { color: var(--money); font: 600 30px/1.1 var(--map); }
-#total small { font-size: 16px; font-weight: 400; }
+#total { font: 600 30px/1.1 var(--map); }
+#total small { color: var(--soft); font-size: 16px; font-weight: 400; }
 #summary { margin-top: 4px; color: var(--soft); font-size: 12px; }
 #warning { margin-top: 6px; color: var(--warn); font-size: 12px; }
 #choices { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--soft); font-size: 12px; }
@@ -78,7 +78,7 @@ h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
 .row .bar { position: absolute; inset: 3px auto 3px 0; background: var(--track); pointer-events: none; }
 .row span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .kind { grid-column: 1; color: var(--soft); font-size: 12px; }
-.row .amount { justify-self: end; color: var(--money); font: 600 15px/1.4 var(--map); }
+.row .amount { justify-self: end; font: 600 15px/1.4 var(--map); }
 .row .mark { grid-row: 2; grid-column: 2; justify-self: end; font-size: 12px; }
 .mark.serious, .serious { color: var(--bad); } .mark.minor, .minor { color: var(--warn); }
 
@@ -90,7 +90,7 @@ h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
 .receipt td { padding: 5px 0; border-top: 1px dashed var(--line); vertical-align: top; }
 .receipt td:last-child { padding-left: 12px; font: 600 14px/1.4 var(--map); text-align: right; white-space: nowrap; }
 .receipt small, .note { display: block; color: var(--soft); font-size: 12px; }
-.receipt tfoot td { border-top-style: solid; color: var(--money); }
+.receipt tfoot td { border-top-style: solid; }
 .receipt input { width: 92px; margin-right: 6px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
 .link { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .link:hover { text-decoration: underline; }
