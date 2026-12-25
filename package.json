@@ -2,7 +2,7 @@
   "name": "azure-explorer",
   "displayName": "Azure Explorer: Map and Cost",
   "description": "See your Terraform, Bicep or ARM code for Azure as a map, with what it costs per month at Microsoft's own prices.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "adam-bouafia",
   "icon": "media/icon.png",
   "repository": {
@@ -43,14 +43,23 @@
           "fontPath": "media/fonts/azure-explorer.woff",
           "fontCharacter": "\\E001"
         }
+      },
+      "azure-explorer-on": {
+        "description": "On",
+        "default": {
+          "fontPath": "media/fonts/azure-explorer.woff",
+          "fontCharacter": "\\E002"
+        }
+      },
+      "azure-explorer-off": {
+        "description": "Off",
+        "default": {
+          "fontPath": "media/fonts/azure-explorer.woff",
+          "fontCharacter": "\\E003"
+        }
       }
     },
     "commands": [
-      {
-        "command": "azure-explorer.menu",
-        "title": "Map and settings",
-        "category": "Azure Explorer"
-      },
       {
         "command": "azure-explorer.generate",
         "title": "Show map",
@@ -91,7 +100,7 @@
       ],
       "editor/title": [
         {
-          "when": "resourceExtname =~ /^\\.(tf|tfvars|bicep|bicepparam)$/ || resourceLangId == arm-template || resourceExtname == .json && resourceFilename =~ /deploy|template|param/i",
+          "when": "config.azureExplorer.icons.editor && (resourceExtname =~ /^\\.(tf|tfvars|bicep|bicepparam)$/ || resourceLangId == arm-template || resourceExtname == .json && resourceFilename =~ /deploy|template|param/i)",
           "command": "azure-explorer.generate",
           "group": "navigation"
         }
@@ -162,7 +171,7 @@
           "azureExplorer.cost.region": {
             "type": "string",
             "default": "",
-            "description": "Region when the code leaves it open, such as westeurope (empty: eastus)"
+            "description": "Region if the code leaves it open (empty: eastus)"
           },
           "azureExplorer.cost.showEstimates": {
             "type": "boolean",
@@ -234,7 +243,7 @@
               "type": "string"
             },
             "default": [],
-            "description": "Leave out these resource types, for example azurerm_role_assignment",
+            "description": "Resource types to leave out",
             "order": 4
           }
         }
@@ -304,8 +313,23 @@
           "azureExplorer.scopeToFolder": {
             "type": "boolean",
             "default": true,
-            "description": "Write it in the project the file belongs to (off: always the workspace folder)",
+            "description": "Write it in the file's project (off: workspace folder)",
             "order": 2
+          }
+        }
+      },
+      {
+        "title": "Icons",
+        "properties": {
+          "azureExplorer.icons.statusBar": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show Azure Explorer in the status bar"
+          },
+          "azureExplorer.icons.editor": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the icon above open files"
           }
         }
       }

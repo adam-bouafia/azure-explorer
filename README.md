@@ -46,13 +46,13 @@ Then open a folder with Terraform, Bicep or ARM files and use one of these:
 | Where | What |
 | --- | --- |
 | **The `{ }` icon in the left bar** | Pick a project, open its map, and change every setting |
-| **Azure Explorer in the status bar** | Open the map, save it, or change any setting, such as the theme or the currency |
+| **Azure Explorer in the status bar** | Hover or click it: open or save the map, pick the theme and the currency, switch options on or off. Both this and the icon above open files can be hidden under "Icons" |
 | **The same icon above an open file** | Open the map of the project that file belongs to: `.tf`, `.tfvars`, `.bicep`, `.bicepparam` or an ARM template |
 | **Right-click on a file or folder** | "Show on the Azure map" |
 | **Command palette** | "Azure Explorer: Show map", "Save map as PNG", "Save map as SVG" |
 
 <p align="center">
-  <img src="docs/images/menu.png" width="600" alt="The menu behind the status bar icon: open or save the map, currency, theme and the other settings">
+  <img src="docs/images/menu.png" width="600" alt="The card above Azure Explorer in the status bar: total and findings, open or save the map, currency, theme, and a switch for each option">
 </p>
 
 No project at hand? Open [`example/`](example/), the shop in the picture.
@@ -176,7 +176,7 @@ Press F5 in VS Code to try your changes in a second window.
 
 To add a price, add a rule to `src/pricing/rules.ts` and a case to `test/cost.test.js`.
 
-GitHub runs the tests on Linux, Windows and macOS for every change. To release, set the version in
+GitHub runs the tests on Linux and Windows for every change, and on macOS once a week. To release, set the version in
 `package.json`, describe it in `CHANGELOG.md` and push a tag with the same number, such as `v0.2.0`:
 the tests run again, then the Marketplace and the releases page get the new version.
 

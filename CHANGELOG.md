@@ -2,6 +2,15 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.4.0] - 2026-12-25
+
+### Added
+- Two switches to hide the icons: the one in the status bar and the one above open files
+
+### Changed
+- Hover or click Azure Explorer in the status bar for a card with the total, the map, the theme and a
+  switch for each option. The card stays open while you change things and replaces the menu of 0.3.0
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
