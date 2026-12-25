@@ -26,7 +26,7 @@
 
 **249** Terraform examples from HashiCorp and **1,617** Bicep and ARM files from Microsoft read
 without an error · **17,004** prices built in for offline use · **21** currencies · the example above
-priced and drawn in about **40 ms** offline · **172** tests. How prices are checked: [Prices](#prices).
+priced and drawn in about **40 ms** offline · **173** tests. How prices are checked: [Prices](#prices).
 
 ---
 
@@ -80,11 +80,12 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
   downloaded them (`bicep restore`).
 - **Live**: save a file and the map and the total follow. Open a file of another project and an
   open map goes along. Double-click a resource to open its code.
-- **Pictures**: PNG or SVG, light or dark. `architecture.png` is renewed each time you save;
+- **Light or dark**: the panel follows VS Code, and the Light/Dark button on the toolbar switches it.
+- **Pictures**: PNG or SVG, in the colours you see. `architecture.png` is renewed each time you save;
   turn that off under "Picture on save".
 
 <p align="center">
-  <img src="docs/images/export.png" width="820" alt="The same map saved as a light PNG">
+  <img src="docs/images/light.png" width="820" alt="The same panel in light">
 </p>
 
 ## Prices

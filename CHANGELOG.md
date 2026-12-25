@@ -12,6 +12,7 @@ All notable changes to Azure Explorer will be documented in this file.
 - A cost panel that shows the sum behind every price
 - Amounts per month for things billed by use
 - A menu to compare `.tfvars` files
+- A button to switch the map and the panel between light and dark
 - A list of findings with the fix for each, and a project page with unset variables and unread modules
 - Export as SVG, a button above open files, search on the map
 - An example project

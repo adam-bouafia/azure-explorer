@@ -107,3 +107,11 @@ test('draws a PNG without a browser', async () => {
     assert.equal(Buffer.from(png.slice(1, 4)).toString(), 'PNG');
     assert.ok(png.length > 50000);
 });
+
+test('the panel replaces every colour it takes from VS Code when its light or dark differs from the editor', () => {
+    const css = fs.readFileSync(path.join(__dirname, '../media/panel.css'), 'utf8');
+    const used = new Set([...css.matchAll(/var\((--vscode-(?!font)[\w-]+)/g)].map(m => m[1]));
+    const blocks = [...css.matchAll(/^\.(?:light|dark) body:is\([^{]*\{([^}]*)\}/gm)].map(m => m[1]);
+    assert.equal(blocks.length, 2);
+    for (const block of blocks) { assert.deepEqual([...used].filter(name => !block.includes(`${name}:`)), []); }
+});

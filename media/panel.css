@@ -1,19 +1,33 @@
 @font-face { font-family: 'Barlow Semi Condensed'; src: url('fonts/BarlowSemiCondensed-Regular.ttf'); font-weight: 400; }
 @font-face { font-family: 'Barlow Semi Condensed'; src: url('fonts/BarlowSemiCondensed-SemiBold.ttf'); font-weight: 600; }
 
-:root {
+body {
   --map: 'Barlow Semi Condensed', var(--vscode-font-family), sans-serif;
   --line: var(--vscode-panel-border, rgba(128, 128, 128, .35));
   --soft: var(--vscode-descriptionForeground);
   --money: #0a7350; --track: rgba(10, 115, 80, .13); --bad: #c0272d; --warn: #a35b00; --paper: #fff; --pick: #0f6cbd;
 }
-/* The map has its own light or dark, because it can differ from VS Code's. */
-:root.dark { --paper: #151c23; --pick: #6cb6f0; }
-body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) { --money: #63cfa3; --track: rgba(99, 207, 163, .15); --bad: #ff8a8a; --warn: #eab05c; }
+.dark body { --money: #63cfa3; --track: rgba(99, 207, 163, .15); --bad: #ff8a8a; --warn: #eab05c; --paper: #151c23; --pick: #6cb6f0; color-scheme: dark; }
+.light body { color-scheme: light; }
+/* Light chosen in a dark VS Code, or the other way round: our own colours in place of the editor's. */
+.light body:is(.vscode-dark, .vscode-high-contrast:not(.vscode-high-contrast-light)) {
+  --vscode-editor-background: #ffffff; --vscode-sideBar-background: #f4f6f8; --vscode-foreground: #16212c; --vscode-descriptionForeground: #566675;
+  --vscode-panel-border: #d5dde4; --vscode-input-background: #ffffff; --vscode-input-foreground: #16212c; --vscode-input-border: #b4c0cb;
+  --vscode-dropdown-background: #ffffff; --vscode-dropdown-foreground: #16212c; --vscode-dropdown-border: #b4c0cb; --vscode-focusBorder: #0f6cbd;
+  --vscode-panelTitle-activeBorder: #0f6cbd; --vscode-textLink-foreground: #0f6cbd; --vscode-toolbar-hoverBackground: #16212c14; --vscode-list-hoverBackground: #16212c0d;
+  --vscode-list-inactiveSelectionBackground: #16212c17; --vscode-inputValidation-errorBackground: #fdeeee; --vscode-scrollbarSlider-background: #56667555;
+}
+.dark body:is(.vscode-light, .vscode-high-contrast-light) {
+  --vscode-editor-background: #151c23; --vscode-sideBar-background: #1a222a; --vscode-foreground: #e9eff4; --vscode-descriptionForeground: #a1b0bd;
+  --vscode-panel-border: #36434f; --vscode-input-background: #1d262f; --vscode-input-foreground: #e9eff4; --vscode-input-border: #465666;
+  --vscode-dropdown-background: #1d262f; --vscode-dropdown-foreground: #e9eff4; --vscode-dropdown-border: #465666; --vscode-focusBorder: #6cb6f0;
+  --vscode-panelTitle-activeBorder: #6cb6f0; --vscode-textLink-foreground: #6cb6f0; --vscode-toolbar-hoverBackground: #e9eff41f; --vscode-list-hoverBackground: #e9eff412;
+  --vscode-list-inactiveSelectionBackground: #e9eff41f; --vscode-inputValidation-errorBackground: #3a2024; --vscode-scrollbarSlider-background: #a1b0bd55;
+}
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { display: flex; height: 100vh; margin: 0; padding: 0; overflow: hidden; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: 13px/1.45 var(--vscode-font-family), sans-serif; }
+body { scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editor-background); display: flex; height: 100vh; margin: 0; padding: 0; overflow: hidden; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: 13px/1.45 var(--vscode-font-family), sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--pick)); outline-offset: 1px; }
 

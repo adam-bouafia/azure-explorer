@@ -189,6 +189,7 @@
   $('in').onclick = () => zoomBy(1.25);
   $('out').onclick = () => zoomBy(.8);
   $('zoom').onclick = fitAll;
+  $('theme').onclick = () => send('setting', { key: 'theme', value: document.documentElement.className === 'dark' ? 'light' : 'dark' });
   $('png').onclick = () => send('export', { kind: 'png' });
   $('svg').onclick = () => send('export', { kind: 'svg' });
   $('side').onclick = () => {
@@ -214,7 +215,9 @@
     const first = view?.title !== data.view.title;
     view = data.view;
     if (first) { picked = ''; $('search').value = ''; }
-    document.documentElement.classList.toggle('dark', data.dark);
+    document.documentElement.className = data.dark ? 'dark' : 'light';
+    $('theme').textContent = data.dark ? 'Light' : 'Dark';
+    $('theme').title = `Switch the map and this panel to ${data.dark ? 'light' : 'dark'}`;
     $('paper').innerHTML = data.svg;
     const svg = $('paper').firstElementChild;
     const next = { w: svg.width.baseVal.value, h: svg.height.baseVal.value };
