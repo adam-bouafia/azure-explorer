@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{csp}}; script-src 'nonce-{{nonce}}'">
+<title>Azure Explorer</title>
+<link rel="stylesheet" href="{{file:sidebar.css}}">
+</head>
+<body>
+<p id="none" hidden>No Terraform, Bicep or ARM files in this workspace. Open a folder that has some, and its projects show up here.</p>
+<div id="have">
+  <label for="dir">Project</label>
+  <select id="dir"></select>
+  <p id="total" aria-live="polite" hidden></p>
+  <button id="show" class="main">Show map</button>
+  <div class="pair"><button id="png">Save PNG</button><button id="svg">Save SVG</button></div>
+</div>
+<form id="settings"></form>
+<script nonce="{{nonce}}" src="{{file:sidebar.js}}"></script>
+</body>
+</html>

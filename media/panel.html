@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{csp}} 'unsafe-inline'; font-src {{csp}}; script-src 'nonce-{{nonce}}'">
+<title>Azure Explorer</title>
+<link rel="stylesheet" href="{{file:panel.css}}">
+</head>
+<body>
+<main id="map-side">
+  <div id="toolbar">
+    <input id="search" type="search" placeholder="Find a resource" aria-label="Find a resource">
+    <span class="space"></span>
+    <button id="out" title="Zoom out (-)" aria-label="Zoom out">−</button>
+    <button id="zoom" title="Show everything (0)">100%</button>
+    <button id="in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+    <button id="png">Save PNG</button>
+    <button id="svg">Save SVG</button>
+    <button id="side" aria-expanded="true" aria-controls="ledger">Hide costs</button>
+  </div>
+  <div id="problems" role="alert" hidden></div>
+  <div id="map" tabindex="-1" aria-label="Map of the Azure resources"><div id="paper"></div><p id="empty" hidden></p></div>
+</main>
+<aside id="ledger" aria-label="Costs, findings and project">
+  <header>
+    <div id="total" aria-live="polite"></div>
+    <div id="summary"></div>
+    <div id="warning" hidden></div>
+    <div id="choices">
+      <label>Currency <select id="currency"></select></label>
+      <label id="vars" hidden>Variables <select id="varfile"></select></label>
+    </div>
+  </header>
+  <div id="tabs" role="tablist">
+    <button role="tab" id="tab-cost" aria-controls="cost" aria-selected="true">Costs</button>
+    <button role="tab" id="tab-findings" aria-controls="findings" aria-selected="false" tabindex="-1">Findings</button>
+    <button role="tab" id="tab-project" aria-controls="project" aria-selected="false" tabindex="-1">Project</button>
+  </div>
+  <section id="cost" role="tabpanel" aria-labelledby="tab-cost"></section>
+  <section id="findings" role="tabpanel" aria-labelledby="tab-findings" hidden></section>
+  <section id="project" role="tabpanel" aria-labelledby="tab-project" hidden></section>
+</aside>
+<script nonce="{{nonce}}" src="{{file:panel.js}}"></script>
+</body>
+</html>

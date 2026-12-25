@@ -1,0 +1,333 @@
+{
+  "name": "azure-explorer",
+  "displayName": "Azure Explorer: Map and Cost",
+  "description": "See your Terraform, Bicep or ARM code for Azure as a map, with what it costs per month at Microsoft's own prices.",
+  "version": "0.2.0",
+  "publisher": "adam-bouafia",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/adam-bouafia/azure-explorer"
+  },
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "Azure",
+    "Other"
+  ],
+  "keywords": [
+    "terraform",
+    "azure",
+    "cost",
+    "pricing",
+    "diagram",
+    "infrastructure",
+    "architecture",
+    "security",
+    "finops",
+    "bicep",
+    "arm template"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "azure-explorer.generate",
+        "title": "Show map",
+        "category": "Azure Explorer",
+        "icon": {
+          "light": "media/toolbar-light.svg",
+          "dark": "media/toolbar-dark.svg"
+        }
+      },
+      {
+        "command": "azure-explorer.generateFromFolder",
+        "title": "Show on the Azure map",
+        "category": "Azure Explorer"
+      },
+      {
+        "command": "azure-explorer.exportPNG",
+        "title": "Save map as PNG",
+        "category": "Azure Explorer"
+      },
+      {
+        "command": "azure-explorer.exportSVG",
+        "title": "Save map as SVG",
+        "category": "Azure Explorer"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "when": "explorerResourceIsFolder",
+          "command": "azure-explorer.generateFromFolder",
+          "group": "navigation@90"
+        },
+        {
+          "when": "resourceExtname =~ /^\\.(tf|tfvars|bicep|bicepparam)$/ || resourceLangId == arm-template || resourceExtname == .json && resourceFilename =~ /deploy|template|param/i",
+          "command": "azure-explorer.generateFromFolder",
+          "group": "navigation@90"
+        }
+      ],
+      "editor/title": [
+        {
+          "when": "resourceExtname =~ /^\\.(tf|tfvars|bicep|bicepparam)$/ || resourceLangId == arm-template || resourceExtname == .json && resourceFilename =~ /deploy|template|param/i",
+          "command": "azure-explorer.generate",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "azure-explorer.generateFromFolder",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": [
+      {
+        "title": "Prices",
+        "properties": {
+          "azureExplorer.cost.currency": {
+            "type": "string",
+            "default": "USD",
+            "enum": [
+              "USD",
+              "EUR",
+              "GBP",
+              "CHF",
+              "SEK",
+              "NOK",
+              "DKK",
+              "PLN",
+              "CZK",
+              "CAD",
+              "AUD",
+              "NZD",
+              "JPY",
+              "INR",
+              "CNY",
+              "KRW",
+              "TWD",
+              "SGD",
+              "BRL",
+              "ZAR",
+              "TND"
+            ],
+            "enumDescriptions": [
+              "US dollar",
+              "Euro",
+              "British pound",
+              "Swiss franc",
+              "Swedish krona",
+              "Norwegian krone",
+              "Danish krone",
+              "Polish zloty",
+              "Czech koruna",
+              "Canadian dollar",
+              "Australian dollar",
+              "New Zealand dollar",
+              "Japanese yen",
+              "Indian rupee",
+              "Chinese yuan",
+              "Korean won",
+              "New Taiwan dollar",
+              "Singapore dollar",
+              "Brazilian real",
+              "South African rand",
+              "Tunisian dinar"
+            ],
+            "description": "Currency",
+            "order": 0
+          },
+          "azureExplorer.cost.region": {
+            "type": "string",
+            "default": "",
+            "description": "Region when the code leaves it open, such as westeurope (empty: eastus)"
+          },
+          "azureExplorer.cost.showEstimates": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show prices",
+            "order": 1
+          },
+          "azureExplorer.cost.livePrices": {
+            "type": "boolean",
+            "default": true,
+            "description": "Use today's prices (off: the built-in price list)",
+            "order": 2
+          },
+          "azureExplorer.cost.usage": {
+            "type": "object",
+            "default": {},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "markdownDescription": "Monthly amounts for things billed by use, by resource address or type, for example `{\"azurerm_storage_account.images\": {\"storage_gb\": 500}}`. Easier to fill in next to the resource in the panel.",
+            "order": 3
+          }
+        }
+      },
+      {
+        "title": "Map",
+        "properties": {
+          "azureExplorer.theme": {
+            "type": "string",
+            "default": "auto",
+            "enum": [
+              "auto",
+              "light",
+              "dark"
+            ],
+            "enumDescriptions": [
+              "Same as VS Code",
+              "Light",
+              "Dark"
+            ],
+            "description": "Colours",
+            "order": 0
+          },
+          "azureExplorer.showSKULabels": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show sizes and tiers",
+            "order": 1
+          },
+          "azureExplorer.network.showCIDR": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show address ranges of networks",
+            "order": 2
+          },
+          "azureExplorer.network.showDataFlows": {
+            "type": "boolean",
+            "default": true,
+            "description": "Draw lines between connected resources",
+            "order": 3
+          },
+          "azureExplorer.excludeResourceTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Leave out these resource types, for example azurerm_role_assignment",
+            "order": 4
+          }
+        }
+      },
+      {
+        "title": "Findings",
+        "properties": {
+          "azureExplorer.security.showBadges": {
+            "type": "boolean",
+            "default": true,
+            "description": "Mark findings on the map",
+            "order": 0
+          },
+          "azureExplorer.security.severityThreshold": {
+            "type": "string",
+            "default": "medium",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "enumDescriptions": [
+              "Critical only",
+              "High and up",
+              "Medium and up",
+              "All"
+            ],
+            "description": "Mark from this severity",
+            "order": 1
+          },
+          "azureExplorer.compliance.showTagBadges": {
+            "type": "boolean",
+            "default": true,
+            "description": "Check for missing tags",
+            "order": 2
+          },
+          "azureExplorer.compliance.requiredTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "environment",
+              "owner"
+            ],
+            "description": "Tags every resource needs",
+            "order": 3
+          }
+        }
+      },
+      {
+        "title": "Picture on save",
+        "properties": {
+          "azureExplorer.autoGenerateOnSave": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write the picture each time you save a file of the project",
+            "order": 0
+          },
+          "azureExplorer.outputFileName": {
+            "type": "string",
+            "default": "architecture.png",
+            "description": "File name, .png or .svg",
+            "order": 1
+          },
+          "azureExplorer.scopeToFolder": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write it in the project the file belongs to (off: always the workspace folder)",
+            "order": 2
+          }
+        }
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "azure-explorer",
+          "title": "Azure Explorer",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "azure-explorer": [
+        {
+          "id": "azure-explorer.sidebar",
+          "name": "Azure Explorer",
+          "type": "webview",
+          "icon": "media/activity.svg"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "test": "npm run compile && node --test \"test/*.test.js\"",
+    "prices": "node scripts/update-prices.mjs",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "2.6.2"
+  }
+}

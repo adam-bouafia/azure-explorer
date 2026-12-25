@@ -1,0 +1,65 @@
+# Changelog
+
+All notable changes to Azure Explorer will be documented in this file.
+
+## [0.2.0] - 2026-12-25
+
+### Added
+- Bicep files and ARM templates, with their modules and parameter files
+- An open map goes along with the file you open, and a region for code that leaves it open
+- An Azure Explorer icon in the left bar, with a side view to pick a project and change every setting
+- A currency menu in the panel and in the side view: 21 currencies
+- A cost panel that shows the sum behind every price
+- Amounts per month for things billed by use
+- A menu to compare `.tfvars` files
+- A list of findings with the fix for each, and a project page with unset variables and unread modules
+- Export as SVG, a button above open files, search on the map
+- An example project
+
+### Fixed
+- Prices were typed in by hand for the US East region and now come from Microsoft for your own region
+- The currency setting only changed the symbol; amounts are now converted
+- `count`, `for_each`, node counts, worker counts and capacity are part of the price
+- Sizes set through variables, locals, `.tfvars` and modules are found
+- An app is no longer charged on top of the plan it runs on
+- Unknown sizes no longer fall back to the price of another size without saying so
+- Security checks follow the defaults of the provider and look at the direction, access and source of a rule
+
+### Changed
+- The Terraform reader, the map, the drawing and the icon are new
+- The PNG is made without a browser, so it looks the same on every computer
+- VS Code 1.90 or newer is needed
+- The name in the Marketplace is "Azure Explorer: Map and Cost"
+
+### Removed
+- Settings that no longer do anything: `showModuleDetails`, `network.showPrivateEndpoints`, `layout.mode`
+
+## [0.1.0] - 2026-01-28
+
+### Added
+- Initial release
+- Auto-generate `architecture.png` on saving `.tf` files
+- Interactive webview with pan, zoom, and search
+- Vertical layout with Azure zone grouping (Edge, DMZ, Application, Data, etc.)
+- Resource details display (IP prefixes, SKUs, sizes, versions)
+- Smart orthogonal connection routing
+- Support for 100+ Azure resource types
+- Official Microsoft Azure icons
+- Click-to-navigate to source code
+- Configurable output file name
+- SVG fallback when PNG generation unavailable
+
+### Supported Resource Details
+- Virtual Networks: address space
+- Subnets: CIDR prefixes
+- NICs: private IPs
+- Public IPs: allocation method, SKU
+- NSGs: rule count
+- VMs: size
+- Storage Accounts: tier, replication
+- SQL Databases: SKU, size
+- AKS: Kubernetes version, SKU tier
+- App Services: SKU, HTTPS
+- Firewalls: SKU name/tier
+- Key Vaults: SKU, retention
+- And many more...

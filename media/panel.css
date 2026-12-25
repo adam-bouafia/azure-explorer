@@ -1,0 +1,101 @@
+@font-face { font-family: 'Barlow Semi Condensed'; src: url('fonts/BarlowSemiCondensed-Regular.ttf'); font-weight: 400; }
+@font-face { font-family: 'Barlow Semi Condensed'; src: url('fonts/BarlowSemiCondensed-SemiBold.ttf'); font-weight: 600; }
+
+:root {
+  --map: 'Barlow Semi Condensed', var(--vscode-font-family), sans-serif;
+  --line: var(--vscode-panel-border, rgba(128, 128, 128, .35));
+  --soft: var(--vscode-descriptionForeground);
+  --money: #0a7350; --track: rgba(10, 115, 80, .13); --bad: #c0272d; --warn: #a35b00; --paper: #fff; --pick: #0f6cbd;
+}
+/* The map has its own light or dark, because it can differ from VS Code's. */
+:root.dark { --paper: #151c23; --pick: #6cb6f0; }
+body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) { --money: #63cfa3; --track: rgba(99, 207, 163, .15); --bad: #ff8a8a; --warn: #eab05c; }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { display: flex; height: 100vh; margin: 0; padding: 0; overflow: hidden; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: 13px/1.45 var(--vscode-font-family), sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--pick)); outline-offset: 1px; }
+
+/* Map */
+#map-side { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+#toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+#toolbar button { min-width: 28px; padding: 3px 8px; border: 0; border-radius: 3px; background: none; cursor: pointer; }
+#toolbar button:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .2)); }
+#zoom { width: 52px; font-variant-numeric: tabular-nums; }
+#search { flex: 0 1 220px; min-width: 90px; padding: 3px 8px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+.space { flex: 1; }
+#problems { padding: 8px 12px; border-bottom: 1px solid var(--bad); background: var(--vscode-inputValidation-errorBackground, transparent); }
+#problems p { margin: 0 0 4px; font-weight: 600; }
+#problems button { display: block; }
+#map { position: relative; flex: 1; overflow: hidden; background: var(--paper); cursor: grab; touch-action: none; }
+#map.moving { cursor: grabbing; }
+#paper { position: absolute; transform-origin: 0 0; }
+#paper svg { display: block; user-select: none; }
+#paper .paper { fill: transparent; }
+#empty { max-width: 46ch; margin: 18vh auto; padding: 0 24px; text-align: center; font-size: 14px; }
+.node { cursor: pointer; outline: none; }
+.node:hover .hit, .node:focus-visible .hit { fill: rgba(90, 159, 216, .16); }
+.node.picked .hit { fill: rgba(90, 159, 216, .16); stroke: var(--pick); stroke-width: 1.5; }
+.group.picked > rect { stroke: var(--pick); stroke-width: 2.5; }
+.edge.on path:first-of-type { stroke: var(--pick); stroke-width: 2.4; }
+.edge.on path:last-of-type { fill: var(--pick); }
+.faded { opacity: .22; }
+
+/* Ledger */
+#ledger { display: flex; flex: 0 0 clamp(300px, 34%, 420px); flex-direction: column; min-width: 0; border-left: 1px solid var(--line); background: var(--vscode-sideBar-background, transparent); }
+#ledger header { padding: 14px 16px 12px; }
+#total { color: var(--money); font: 600 30px/1.1 var(--map); }
+#total small { font-size: 16px; font-weight: 400; }
+#summary { margin-top: 4px; color: var(--soft); font-size: 12px; }
+#warning { margin-top: 6px; color: var(--warn); font-size: 12px; }
+#choices { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--soft); font-size: 12px; }
+select { max-width: 190px; padding: 2px 4px; border: 1px solid var(--vscode-dropdown-border, var(--line)); border-radius: 3px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
+#tabs { display: flex; padding: 0 10px; border-bottom: 1px solid var(--line); }
+#tabs button { padding: 6px; margin-right: 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--soft); cursor: pointer; }
+#tabs button[aria-selected=true] { border-color: var(--vscode-panelTitle-activeBorder, var(--pick)); color: var(--vscode-foreground); }
+#ledger section { flex: 1; overflow-y: auto; padding-bottom: 24px; }
+h2 { margin: 18px 16px 4px; font-size: 13px; font-weight: 600; }
+h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
+
+.row { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 0 12px; width: 100%; padding: 6px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
+.row:hover { background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, .1)); }
+.row[aria-expanded=true] { background: var(--vscode-list-inactiveSelectionBackground, rgba(128, 128, 128, .14)); }
+.row .bar { position: absolute; inset: 3px auto 3px 0; background: var(--track); pointer-events: none; }
+.row span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .kind { grid-column: 1; color: var(--soft); font-size: 12px; }
+.row .amount { justify-self: end; color: var(--money); font: 600 15px/1.4 var(--map); }
+.row .mark { grid-row: 2; grid-column: 2; justify-self: end; font-size: 12px; }
+.mark.serious, .serious { color: var(--bad); } .mark.minor, .minor { color: var(--warn); }
+
+.detail { padding: 8px 16px 14px; border-bottom: 1px solid var(--line); }
+.detail dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 8px; }
+.detail dt { color: var(--soft); } .detail dd { margin: 0; overflow-wrap: anywhere; }
+.detail p { margin: 6px 0; }
+.receipt { width: 100%; margin: 4px 0 8px; border-collapse: collapse; }
+.receipt td { padding: 5px 0; border-top: 1px dashed var(--line); vertical-align: top; }
+.receipt td:last-child { padding-left: 12px; font: 600 14px/1.4 var(--map); text-align: right; white-space: nowrap; }
+.receipt small, .note { display: block; color: var(--soft); font-size: 12px; }
+.receipt tfoot td { border-top-style: solid; color: var(--money); }
+.receipt input { width: 92px; margin-right: 6px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+.link { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.link:hover { text-decoration: underline; }
+.finding { padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.finding p { margin: 0 0 2px; } .finding .note { margin-bottom: 4px; }
+.detail .finding { padding: 6px 0; border: 0; }
+.plain { margin: 0; padding: 0 16px; list-style: none; overflow-wrap: anywhere; }
+.plain li { padding: 2px 0; }
+
+@media (max-width: 720px) {
+  body { flex-direction: column; }
+  #map-side { flex: 1 1 58%; min-height: 0; }
+  #ledger { flex: 0 1 42%; min-height: 0; border-left: 0; border-top: 1px solid var(--line); }
+  #ledger header { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 8px 16px 6px; }
+  #choices { grid-column: 2; grid-row: 1 / 3; flex-direction: column; align-items: end; margin: 0; }
+  #choices select { width: 150px; }
+}
+@media (max-width: 420px) {
+  #ledger header { display: block; }
+  #choices { flex-direction: row; justify-content: start; margin-top: 6px; }
+  #choices select { width: 110px; }
+}
