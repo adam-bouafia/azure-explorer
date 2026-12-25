@@ -17,3 +17,8 @@ updates:
     ignore:
       # must not be newer than engines.vscode, or vsce refuses to package
       - dependency-name: '@types/vscode'
+      # new major versions of the compiler and the Node types are a change to make by hand
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
