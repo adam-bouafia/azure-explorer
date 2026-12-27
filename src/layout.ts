@@ -3,9 +3,9 @@ import { Edge, Graph, Group, Node } from './graph';
 import { textWidth } from './font';
 
 interface Rect { x: number; y: number; w: number; h: number }
-export interface PlacedNode extends Rect { node: Node }
-export interface PlacedGroup extends Rect { group: Group; depth: number }
-export interface PlacedEdge { edge: Edge; points: [number, number][] }
+interface PlacedNode extends Rect { node: Node }
+interface PlacedGroup extends Rect { group: Group }
+interface PlacedEdge { edge: Edge; points: [number, number][] }
 export interface Layout { width: number; height: number; groups: PlacedGroup[]; nodes: PlacedNode[]; edges: PlacedEdge[] }
 
 export const CELL = { w: 136, h: 122, gapX: 32, gapY: 30, icon: 44 };
@@ -16,7 +16,7 @@ interface Packed extends Block { score: number }
 
 export function layout(graph: Graph): Layout {
     const out: Layout = { width: 0, height: 0, groups: [], nodes: [], edges: [] };
-    const root = content(graph.root, graph.edges, out, 0);
+    const root = content(graph.root, graph.edges, out);
     root.place(MARGIN, MARGIN);
     out.width = Math.max(root.w, 240) + MARGIN * 2;
     out.height = Math.max(root.h, 120) + MARGIN * 2;
@@ -25,12 +25,12 @@ export function layout(graph: Graph): Layout {
 }
 
 /** Everything inside a group, packed: child groups first, then the loose nodes as a grid. */
-function content(group: Group, edges: Edge[], out: Layout, depth: number): Block {
+function content(group: Group, edges: Edge[], out: Layout): Block {
     const blocks: Block[] = group.groups.map(child => {
-        const inner = content(child, edges, out, depth + 1);
+        const inner = content(child, edges, out);
         const title = textWidth(child.title, 15, true) + textWidth(child.detail ?? '', 13) + 70;
         const w = Math.max(inner.w + PAD * 2, title, 180), h = HEAD + inner.h + (inner.h ? PAD : 14);
-        return { w, h, place(x, y) { out.groups.push({ x, y, w, h, group: child, depth }); inner.place(x + (w - inner.w) / 2, y + HEAD); } };
+        return { w, h, place(x, y) { out.groups.push({ x, y, w, h, group: child }); inner.place(x + (w - inner.w) / 2, y + HEAD); } };
     });
     blocks.sort((a, b) => b.h - a.h);
     if (!group.nodes.length) { return pack(blocks); }

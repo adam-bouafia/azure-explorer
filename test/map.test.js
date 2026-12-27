@@ -35,7 +35,7 @@ test('puts things in their subnet, network and resource group', () => {
 test('a role assignment is a line from who gets access to what', () => {
     const graph = buildGraph(loadProject(example), undefined, [], options);
     assert.ok(graph.edges.some(e => e.from === 'azurerm_kubernetes_cluster.main' && e.to === 'azurerm_container_registry.main'));
-    assert.ok(!flat(graph.root).some(g => g.nodes.some(n => n.type === 'azurerm_role_assignment')));
+    assert.ok(!flat(graph.root).some(g => g.nodes.some(n => n.id.startsWith('azurerm_role_assignment'))));
 });
 test('a network card belongs to its machine, a secret to its vault, and a firewall exception does not place a vault in a subnet', () => {
     const graph = buildGraph(project(`

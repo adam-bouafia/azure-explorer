@@ -1,6 +1,6 @@
 /** The card above the status bar icon: every setting as a link that runs `azure-explorer.set`. */
 
-export interface Field { key: string; type: string; label: string; value: any; options?: { value: string; label: string }[] }
+interface Field { key: string; type: string; label: string; value: any; options?: { value: string; label: string }[] }
 export interface Settings { total?: string; findings?: number; sections: { title: string; fields: Field[] }[] }
 
 const esc = (text: string) => text.replace(/[&<>"'$\\`*_[\]\n]/g, c => `&#${c.charCodeAt(0)};`);

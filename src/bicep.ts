@@ -91,8 +91,6 @@ class Parser {
     private toks: Token[];
     private p = 0;
     readonly out: Template;
-    /** using './main.bicep' in a .bicepparam file. */
-    using?: string;
     private inside?: string;
     private readonly nullable = new Set<string>();
 
@@ -136,10 +134,7 @@ class Parser {
             case 'targetScope': case 'metadata': case 'assert':
                 if (word !== 'targetScope') { this.name(); }
                 this.need('='); this.expr(); return;
-            case 'using':
-                if (this.cur.k === 'str') { this.using = this.text(); } else { this.name(); }
-                return this.line();
-            case 'extends': case 'extension': case 'provider': return this.line();
+            case 'using': case 'extends': case 'extension': case 'provider': return this.line();
             case 'type': { const name = this.name(); this.need('='); if (this.type()) { this.nullable.add(name); } return; }
             case 'import': return this.import();
             case 'param': {
@@ -368,10 +363,5 @@ class Parser {
 }
 const isSpread = (e: Expr): e is Extract<Expr, { t: 'call' }> => e.t === 'call' && e.fn === 'fn:...';
 
+/** Also reads a .bicepparam file, which is a Bicep file with only values. */
 export const parseBicep = (src: string, file: string): Template => new Parser(src, file).file().out;
-
-/** A .bicepparam file: the Bicep file it is for, and its values. */
-export function parseBicepParams(src: string, file: string): { using?: string; template: Template } {
-    const p = new Parser(src, file).file();
-    return { using: p.using, template: p.out };
-}

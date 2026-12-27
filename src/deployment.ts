@@ -6,7 +6,7 @@ import { Lazy, Scope, Unknown, cidr, entries, evaluate, isKnown, textOf } from '
 import { Attrs, LazyMap, Project, Resource } from './terraform';
 import { INLINE, describe } from './armtypes';
 import { Declared, ModuleDeclaration, ResourceDeclaration, Template } from './template';
-import { parseBicep, parseBicepParams } from './bicep';
+import { parseBicep } from './bicep';
 import { parseArm, parseArmParams } from './armjson';
 
 const MAX_INSTANCES = 1000, MAX_DEPTH = 12;
@@ -15,7 +15,7 @@ const SUBSCRIPTION = '/subscriptions/{subscription}';
 /** Something Azure only knows after deployment, that still says which resource it comes from. */
 class Later extends Unknown { constructor(source: string, readonly id: string) { super(source); } }
 interface Group { name: any; location: any }
-interface Item { scope: Scope; key: number; id: string; name: any; body: () => any; value: Lazy }
+interface Item { key: number; id: string; name: any; body: () => any; value: Lazy }
 interface Items { list: Item[]; unknown: boolean }
 interface Child { items: Map<number, Deployment>; unknown: boolean }
 
@@ -285,7 +285,7 @@ class Deployment {
             if (k === 'properties' || k === 'identity') { return live(v, `${d.symbol || textOf(name)}.${k}`, id); }
             return v === undefined && k !== 'tags' ? new Later(`${d.symbol || textOf(name)}.${k}`, id) : v;
         });
-        const item = { scope, key, id, name, body: read, value };
+        const item = { key, id, name, body: read, value };
         if (this.registry.items.size < 20000) { this.registry.items.set(id.toLowerCase(), item); }
         return item;
     }
@@ -298,7 +298,7 @@ class Deployment {
         const file = m.template ? undefined : moduleFile(this.dir, m.source);
         const template = this.depth >= MAX_DEPTH ? undefined : m.template ?? (file && readTemplate(file, this.project));
         const name = m.symbol || textOf(this.field(m, 'name', this.scope));
-        this.project.modules.push({ name: `${this.prefix}${name}`, source: m.source || 'a linked template', resolved: !!template, file: path.relative(this.project.dir, this.template.file), line: m.line });
+        this.project.modules.push({ name: `${this.prefix}${name}`, source: m.source || 'a linked template', resolved: !!template });
         if (!template) { return child; }
         const { list, unknown } = this.loop(m);
         child.unknown = unknown;
@@ -340,7 +340,7 @@ class Deployment {
         const what = describe(type, body ?? {});
         let entry = registry.resources.get(address);
         if (!entry) {
-            const resource: Resource = { address, type: what.type, name: symbol.replace(/\/.*\{.*$/, ''), module: this.prefix.replace(/\.$/, ''), file: path.relative(project.dir, this.template.file), line, instances: [], countUnknown, refs: [] };
+            const resource: Resource = { address, type: what.type, name: symbol.replace(/\/.*\{.*$/, ''), file: path.relative(project.dir, this.template.file), line, instances: [], countUnknown, refs: [] };
             registry.resources.set(address, entry = { resource, bodies: [] });
             project.resources.push(resource);
         }
@@ -373,7 +373,7 @@ class Deployment {
             for (const [key, tie] of [['networkSecurityGroup', 'network_security_group'], ['routeTable', 'route_table'], ['natGateway', 'nat_gateway']]) {
                 const to = body.properties[key];
                 if (!plain(to) || !isKnown(to.id)) { continue; }
-                const resource: Resource = { address: `${this.prefix}${symbol}.${key}`, type: `azurerm_subnet_${tie}_association`, name: key, module: '', file: path.relative(this.project.dir, this.template.file), line, instances: [{ attrs: {} }], countUnknown: false, refs: [] };
+                const resource: Resource = { address: `${this.prefix}${symbol}.${key}`, type: `azurerm_subnet_${tie}_association`, name: key, file: path.relative(this.project.dir, this.template.file), line, instances: [{ attrs: {} }], countUnknown: false, refs: [] };
                 if (this.registry.resources.has(resource.address)) { continue; }
                 this.registry.resources.set(resource.address, { resource, bodies: [{ body: { subnet: id, [key]: to.id }, id: '' }] });
                 this.project.resources.push(resource);
@@ -431,7 +431,7 @@ function parameters(file: string, project: Project): (name: string) => any {
     try {
         const src = fs.readFileSync(file, 'utf8');
         if (!file.endsWith('.bicepparam')) { const values = new Map(parseArmParams(src)); return name => values.get(name); }
-        const { template } = parseBicepParams(src, file);
+        const template = parseBicep(src, file);
         const own = new Deployment(template, () => undefined, { name: undefined, location: undefined }, '', { ...project, unsetVariables: [] }, new Registry(), 1);
         return name => template.params.has(name) ? own.scope(name) : undefined;
     } catch (e: any) {

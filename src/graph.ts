@@ -6,7 +6,6 @@ import { iconName, typeLabel } from './icons';
 
 export interface Node {
     id: string;
-    type: string;
     /** The Azure name when the code states it, else the Terraform name. */
     name: string;
     typeLabel: string;
@@ -165,7 +164,7 @@ export function buildGraph(project: Project, estimate: Estimate | undefined, fin
         if (GROUPS.has(r.type) || GLUE.test(r.type) || owner(r.address) !== r.address) { continue; }
         const own = perAddress.get(r.address) ?? [];
         const node: Node = {
-            id: r.address, type: r.type, name: nameOf(r), typeLabel: typeLabel(r.type), icon: iconName(r.type),
+            id: r.address, name: nameOf(r), typeLabel: typeLabel(r.type), icon: iconName(r.type),
             count: r.instances.length, countUnknown: r.countUnknown,
             fact: options.showSku ? facts(r).find(f => f[0] !== 'Region' && f[0] !== 'Addresses')?.[1] : undefined,
             monthly: cost(r)?.monthly ?? 0, status: options.showCost ? cost(r)?.status : undefined,
@@ -182,7 +181,7 @@ export function buildGraph(project: Project, estimate: Estimate | undefined, fin
         (group ? box(group) : root).nodes.push(node);
     }
     for (const call of project.modules.filter(m => !m.resolved)) {
-        root.nodes.push({ id: call.name, type: 'module', name: call.name.replace(/^.*module\./, ''), typeLabel: 'Module, not read', icon: 'Module', count: 1, countUnknown: false, fact: call.source, monthly: 0, findingCount: 0, parts: [] });
+        root.nodes.push({ id: call.name, name: call.name.replace(/^.*module\./, ''), typeLabel: 'Module, not read', icon: 'Module', count: 1, countUnknown: false, fact: call.source, monthly: 0, findingCount: 0, parts: [] });
     }
 
     // Lines.

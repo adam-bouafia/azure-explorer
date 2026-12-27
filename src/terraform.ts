@@ -5,13 +5,12 @@ import { Block, Body, Expr, Lazy, Scope, Unknown, entries, evaluate, isKnown, pa
 
 export type Attrs = Record<string, any>;
 export interface Instance { key?: string | number; attrs: Attrs; notes?: string[] }
-export interface Ref { to: string; via: string }
+interface Ref { to: string; via: string }
 export interface Resource {
     /** Terraform address without instance keys, e.g. module.web.azurerm_subnet.app */
     address: string;
     type: string;
     name: string;
-    module: string;
     file: string;
     line: number;
     instances: Instance[];
@@ -19,8 +18,8 @@ export interface Resource {
     countUnknown: boolean;
     refs: Ref[];
 }
-export interface ModuleCall { name: string; source: string; version?: string; resolved: boolean; file: string; line: number }
-export interface Problem { file: string; message: string }
+interface ModuleCall { name: string; source: string; resolved: boolean }
+interface Problem { file: string; message: string }
 export interface Project {
     language: 'terraform' | 'bicep' | 'arm';
     /** Folder name, or file name for Bicep and ARM, where one folder can hold several. */
@@ -41,7 +40,7 @@ const MAX_INSTANCES = 1000;
 const MAX_DEPTH = 10;
 
 type Inputs = Record<string, () => any>;
-interface Call { block: Block; dir?: string; keys: Instances; children: Module[] }
+interface Call { keys: Instances; children: Module[] }
 interface Instances { list: { key?: string | number; value?: any }[]; unknown: boolean }
 
 export class LazyMap extends Lazy {
@@ -61,7 +60,7 @@ export class LazyMap extends Lazy {
 }
 
 class Module {
-    readonly blocks: { block: Block; file: string }[] = [];
+    readonly blocks: Block[] = [];
     readonly calls = new Map<string, Call>();
     private readonly variables = new Map<string, Block>();
     private readonly locals = new Map<string, Expr>();
@@ -75,7 +74,7 @@ class Module {
     ) {
         for (const file of tfFiles(dir)) {
             for (const block of this.read(file).blocks) {
-                this.blocks.push({ block, file });
+                this.blocks.push(block);
                 const [first, second] = block.labels;
                 if (block.type === 'variable') { this.variables.set(first, block); }
                 else if (block.type === 'output') { this.outputs.set(first, block); }
@@ -90,7 +89,7 @@ class Module {
             path: { module: '.', root: '.', cwd: '.' },
             terraform: { workspace: 'default' },
         };
-        for (const { block, file } of this.blocks) { if (block.type === 'module') { this.call(block, file); } }
+        for (const block of this.blocks) { if (block.type === 'module') { this.call(block); } }
     }
 
     private read(file: string): Body {
@@ -172,22 +171,19 @@ class Module {
         return { list: [{}], unknown: false };
     }
 
-    private call(block: Block, file: string): void {
-        const { source, version, count: _c, for_each: _f, providers: _p, depends_on: _d, ...args } = block.body.attrs;
+    private call(block: Block): void {
+        const { source, version: _v, count: _c, for_each: _f, providers: _p, depends_on: _d, ...args } = block.body.attrs;
         const src = source ? String(evaluate(source, this.scope)) : '';
         const local = /^\.\.?(\/|$)/.test(src) ? path.resolve(this.dir, src) : undefined;
         const resolved = !!local && fs.existsSync(local) && this.depth < MAX_DEPTH;
-        this.project.modules.push({
-            name: `${this.prefix}module.${block.labels[0]}`, source: src, version: version && String(evaluate(version, this.scope)),
-            resolved, file: path.relative(this.project.dir, file), line: block.line
-        });
+        this.project.modules.push({ name: `${this.prefix}module.${block.labels[0]}`, source: src, resolved });
         const keys = resolved ? this.instances(block) : { list: [], unknown: false };
         const children = keys.list.map(i => {
             const scope = this.instanceScope(i);
             const inputs: Inputs = Object.fromEntries(Object.entries(args).map(([k, e]) => [k, () => evaluate(e, scope)]));
             return new Module(local!, `${this.prefix}module.${block.labels[0]}.`, inputs, this.project, this.depth + 1, { module: this, call: block });
         });
-        this.calls.set(block.labels[0], { block, dir: local, keys, children });
+        this.calls.set(block.labels[0], { keys, children });
     }
 
     collect(into: Map<string, Resource>, countUnknown = false): void {
@@ -200,7 +196,7 @@ class Module {
             const existing = into.get(address);
             if (existing) { existing.instances.push(...instances); continue; }
             into.set(address, {
-                address, type, name, module: this.prefix.replace(/\.$/, ''), file: path.relative(this.project.dir, file), line: block.line,
+                address, type, name, file: path.relative(this.project.dir, file), line: block.line,
                 instances, countUnknown: countUnknown || found.unknown, refs: this.refsOf(block.body, address)
             });
         }
@@ -325,7 +321,7 @@ function linkByName(resources: Resource[]): void {
 
 function settings(root: Module, project: Project): void {
     const versions = new Map<string, string | undefined>();
-    for (const { block } of root.blocks) {
+    for (const block of root.blocks) {
         if (block.type === 'provider') { versions.set(block.labels[0], versions.get(block.labels[0])); }
         if (block.type !== 'terraform') { continue; }
         if (block.body.attrs.required_version) { project.requiredVersion = String(evaluate(block.body.attrs.required_version, root.scope)); }

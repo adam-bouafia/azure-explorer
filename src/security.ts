@@ -12,9 +12,7 @@ export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
 export interface Finding { address: string; id: string; severity: Severity; title: string; fix: string }
 
 interface Look {
-    r: Resource;
     a: Attrs;
-    project: Project;
     /** Major version of the azurerm provider the project asks for, if it says so. */
     provider?: number;
     /** First argument of these that is set (arguments were renamed between provider versions). */
@@ -161,7 +159,7 @@ export function findings(project: Project): Finding[] {
         const type = r.type.replace(/^azurerm_/, '');
         for (const { attrs: a } of r.instances) {
             const look: Look = {
-                r, a, project, provider: Number.isNaN(provider) ? undefined : provider,
+                a, provider: Number.isNaN(provider) ? undefined : provider,
                 get: (...names) => a[names.find(n => a[n] !== undefined && a[n] !== null) ?? names[0]],
                 pointedAtBy: re => [...pointers.get(r.address) ?? []].some(t => re.test(t)),
             };
