@@ -173,7 +173,7 @@ const TYPES: Record<string, Mapping> = {
     }),
     'sql/servers/firewallrules': p => ({ type: 'mssql_firewall_rule', start_ip_address: p('properties.startIpAddress'), end_ip_address: p('properties.endIpAddress') }),
     'sql/servers/virtualnetworkrules': 'mssql_virtual_network_rule', 'sql/servers/administrators': 'mssql_active_directory_administrator',
-    'sql/managedinstances': p => ({ type: 'mssql_managed_instance', sku_name: p('sku.name'), vcores: p('properties.vCores') ?? p('sku.capacity'), storage_size_in_gb: p('properties.storageSizeInGB'), license_type: p('properties.licenseType'), administrator_login_password: p('properties.administratorLoginPassword') }),
+    'sql/managedinstances': p => ({ type: 'mssql_managed_instance', sku_name: p('sku.name'), vcores: p('properties.vCores') ?? p('sku.capacity'), storage_size_in_gb: p('properties.storageSizeInGB'), zone_redundant_enabled: p('properties.zoneRedundant'), license_type: p('properties.licenseType'), administrator_login_password: p('properties.administratorLoginPassword') }),
     'dbforpostgresql/flexibleservers': flexible('postgresql_flexible_server', false), 'dbformysql/flexibleservers': flexible('mysql_flexible_server', true),
     'dbforpostgresql/flexibleservers/databases': 'postgresql_flexible_server_database', 'dbformysql/flexibleservers/databases': 'mysql_flexible_server_database',
     'dbforpostgresql/flexibleservers/configurations': 'postgresql_flexible_server_configuration', 'dbformysql/flexibleservers/configurations': 'mysql_flexible_server_configuration',
@@ -181,7 +181,7 @@ const TYPES: Record<string, Mapping> = {
     'dbforpostgresql/flexibleservers/firewallrules': p => ({ type: 'postgresql_flexible_server_firewall_rule', start_ip_address: p('properties.startIpAddress'), end_ip_address: p('properties.endIpAddress') }),
     'dbformysql/flexibleservers/firewallrules': p => ({ type: 'mysql_flexible_server_firewall_rule', start_ip_address: p('properties.startIpAddress'), end_ip_address: p('properties.endIpAddress') }),
     'documentdb/databaseaccounts': p => ({
-        type: 'cosmosdb_account', geo_location: each(p('properties.locations'), l => ({ location: l('locationName') })), capabilities: each(p('properties.capabilities'), c => ({ name: c('name') })),
+        type: 'cosmosdb_account', geo_location: each(p('properties.locations'), l => ({ location: l('locationName'), zone_redundant: l('isZoneRedundant') })), capabilities: each(p('properties.capabilities'), c => ({ name: c('name') })),
         free_tier_enabled: p('properties.enableFreeTier'), multiple_write_locations_enabled: p('properties.enableMultipleWriteLocations'), local_authentication_disabled: p('properties.disableLocalAuth'),
         ip_range_filter: list(known(p('properties.ipRules'))).length ? true : undefined, virtual_network_rule: list(known(p('properties.virtualNetworkRules'))).length ? true : undefined, ...tls(p, 'properties.minimalTlsVersion'), ...publicAccess(p),
     }),

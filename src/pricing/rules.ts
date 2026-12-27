@@ -26,6 +26,12 @@ export type Billing = { lines: Line[] } | { free: string } | { included: string 
 
 export class NotPriceable extends Error {}
 
+/** A value that nobody has filled in yet must not turn into a default. */
+function certain(v: any, name: string): any {
+    if (v instanceof Unknown) { throw new NotPriceable(`${name} is ${v.source}, which has no value yet`); }
+    return v;
+}
+
 export class Context {
     readonly notes = new Set<string>();
     constructor(readonly resource: Resource, readonly attrs: Attrs, readonly all: Map<string, Resource>) {}
@@ -35,8 +41,7 @@ export class Context {
     raw(path: string): any { return path.split('.').reduce((v, k) => list(v)[0]?.[k], this.attrs as any); }
 
     private value(path: string, fallback: any): any {
-        const v = this.raw(path);
-        if (v instanceof Unknown) { throw new NotPriceable(`${this.named(path)} is ${v.source}, which has no value yet`); }
+        const v = certain(this.raw(path), this.named(path));
         if (v === undefined || v === null || v === '') {
             if (fallback === undefined) { throw new NotPriceable(`${this.named(path)} is not set`); }
             return fallback;
@@ -115,7 +120,9 @@ function machine(c: Context, size: string, qty: number, windows: boolean): Billi
         lines.push(...disk(c.str('os_disk.storage_account_type'), gb, qty, 'OS disk'));
     }
     for (const d of list(c.attrs.data_disk)) {
-        lines.push(...disk(String(known(d.storage_account_type) ?? 'Standard_LRS'), Number(known(d.disk_size_gb) ?? 32), qty, 'Data disk'));
+        const type = certain(d.storage_account_type, 'data_disk storage_account_type'), gb = certain(d.disk_size_gb, 'data_disk disk_size_gb');
+        if (!type || !gb) { c.note('A data disk without a type or size is counted as Standard_LRS, 32 GB'); }
+        lines.push(...disk(String(type ?? 'Standard_LRS'), Number(gb ?? 32), qty, 'Data disk'));
     }
     return { lines };
 }
@@ -184,7 +191,11 @@ function containerApp(c: Context): Billing {
     if (replicas > 0) {
         let cpu = 0;
         let memory = 0;
-        for (const x of list(c.raw('template.container'))) { cpu += Number(known(x.cpu) ?? 0.25); memory += parseFloat(String(known(x.memory) ?? '0.5Gi')); }
+        for (const x of list(c.raw('template.container'))) {
+            if (!x.cpu || !x.memory) { c.note('A container without a size is counted as 0.25 vCPU, 0.5 GiB'); }
+            cpu += Number(certain(x.cpu, 'container cpu') ?? 0.25);
+            memory += parseFloat(String(certain(x.memory, 'container memory') ?? '0.5Gi'));
+        }
         c.note('Replicas that are always on are counted at the idle rate; the monthly free grant is not subtracted');
         lines.unshift(
             { ...base, label: `${times(replicas, 'replica')} idle, ${cpu} vCPU`, meter: 'Standard vCPU Idle Usage', qty: cpu * replicas },
@@ -360,7 +371,8 @@ function sqlDatabase(c: Context): Billing {
     if (dtu) {
         const s = /^basic$/i.test(dtu) ? 'B' : dtu.toUpperCase();
         const tier = s === 'B' ? 'Basic' : s[0] === 'S' ? 'Standard' : 'Premium';
-        return { lines: [{ label: `${tier}${s === 'B' ? '' : ` ${s}`} (DTU)`, service: 'SQL Database', product: `SQL Database Single ${tier}`, sku: s, qty: 1 }] };
+        const included = tier === 'Standard' ? 250 : /^P1[15]$/.test(s) ? 4096 : 500;
+        return { lines: [{ label: `${tier}${s === 'B' ? '' : ` ${s}`} (DTU)`, service: 'SQL Database', product: `SQL Database Single ${tier}`, sku: s, qty: 1 }, ...extraSpace(c, tier, included)] };
     }
     const v = /^(GP|BC|HS)_(S_)?([A-Za-z0-9]+)_(\d+)$/.exec(sku);
     if (!v) { throw new NotPriceable(`No price rule for database size ${sku}`); }
@@ -388,11 +400,19 @@ function storageGb(c: Context, path = 'max_size_gb'): number {
     return c.num(path, 32);
 }
 
+/** Space above what a DTU size includes. Basic has a fixed size. */
+function extraSpace(c: Context, tier: string, included: number): Line[] {
+    const extra = tier === 'Basic' ? 0 : c.num('max_size_gb', included) - included;
+    return extra > 0 ? [{ label: `${GB(extra)} storage above the included ${GB(included)}`, service: 'SQL Database', product: `SQL Database ${tier} - Storage`, sku: tier, meter: 'Data Stored', qty: extra }] : [];
+}
+/** Included GB of a Premium pool by eDTU; a Standard pool includes 1 GB per eDTU. */
+const PREMIUM_POOL: Record<number, number> = { 125: 250, 250: 500, 500: 750, 1000: 1024, 1500: 1536, 2000: 2048, 2500: 2560, 3000: 3072, 3500: 3548, 4000: 4096 };
+
 function elasticPool(c: Context): Billing {
     const tier = c.str('sku.tier');
     const size = c.num('sku.capacity');
     if (/^(Basic|Standard|Premium)$/.test(tier)) {
-        return { lines: [{ label: `${tier} pool, ${size} eDTU`, service: 'SQL Database', product: `SQL Database Elastic Pool - ${tier}`, sku: '1 DTU', meter: 'eDTUs', qty: size }] };
+        return { lines: [{ label: `${tier} pool, ${size} eDTU`, service: 'SQL Database', product: `SQL Database Elastic Pool - ${tier}`, sku: '1 DTU', meter: 'eDTUs', qty: size }, ...extraSpace(c, tier, tier === 'Premium' ? PREMIUM_POOL[size] ?? size : size)] };
     }
     const model = tier === 'BusinessCritical' ? 'BC' : tier === 'Hyperscale' ? 'HS' : 'GP';
     const lines = sqlCompute(model, size, c.str('sku.family', 'Gen5'), 1, c.flag('zone_redundant'), !byol(c));
@@ -407,8 +427,10 @@ function managedInstance(c: Context): Billing {
     const cores = c.num('vcores');
     const paid = Math.max(0, c.num('storage_size_in_gb') - 32);
     const lines: Line[] = [{ label: `${cores} vCores, ${name}`, service: 'SQL Managed Instance', product: `SQL Managed Instance ${name} - Compute Gen5`, sku: CORES, meter: 'vCore', qty: cores }];
+    const zone = c.flag('zone_redundant_enabled') ? ' Zone Redundancy' : '';
+    if (zone) { lines.push({ label: 'Zone redundancy', service: 'SQL Managed Instance', product: `SQL Managed Instance ${name} - Compute Gen5`, sku: 'vCore ZR Zone Redundancy', meter: 'Zone Redundancy vCore', qty: cores }); }
     if (!byol(c)) { lines.push({ label: 'SQL Server licence', service: 'SQL Managed Instance', region: 'Global', product: `SQL Managed Instance ${name} - SQL License`, sku: 'vCore', qty: cores }); }
-    if (paid) { lines.push({ label: `${GB(paid)} storage above the free 32 GB`, service: 'SQL Managed Instance', product: `SQL Managed Instance ${name} - Storage`, sku: name, meter: `${name} Data Stored`, qty: paid }); }
+    if (paid) { lines.push({ label: `${GB(paid)} storage above the free 32 GB`, service: 'SQL Managed Instance', product: `SQL Managed Instance ${name} - Storage`, sku: name + zone, meter: `${name}${zone} Data Stored`, qty: paid }); }
     return { lines };
 }
 
@@ -462,7 +484,10 @@ function cosmosThroughput(c: Context): Billing {
     const ru = c.num('throughput', 0);
     if (!ru) { return { included: 'Shares the throughput of its database' }; }
     const multi = known(a.multiple_write_locations_enabled ?? a.enable_multiple_write_locations) === true;
-    return { lines: [{ ...base, label: `${ru} RU/s${regions > 1 ? ` × ${regions} regions` : ''}`, sku: multi ? 'mRUs' : 'RUs', meter: multi ? '100 Multi-master RU/s' : '100 RU/s', qty: ru / 100 * regions }, storage] };
+    // A region spread over zones counts for 1.25; Azure waives that for autoscale and for several write regions.
+    const zoned = multi ? 0 : list(a.geo_location).filter(g => String(known(g.zone_redundant)) === 'true').length;
+    if (zoned) { c.note('Zone redundancy adds a quarter to the throughput of a region'); }
+    return { lines: [{ ...base, label: `${ru} RU/s${regions > 1 ? ` × ${regions} regions` : ''}`, sku: multi ? 'mRUs' : 'RUs', meter: multi ? '100 Multi-master RU/s' : '100 RU/s', qty: ru / 100 * (regions + zoned / 4) }, storage] };
 }
 
 function redis(c: Context): Billing {

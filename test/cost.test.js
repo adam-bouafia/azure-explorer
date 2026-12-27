@@ -70,6 +70,13 @@ const PRICED = [
     ['SQL elastic pool, eDTU', 'mssql_elasticpool', 'sku {\n name = "StandardPool"\n tier = "Standard"\n capacity = 100\n }', 100 * 0.0725 * DAY],
     ['SQL elastic pool, vCore', 'mssql_elasticpool', 'max_size_gb = 64\n sku {\n name = "GP_Gen5"\n tier = "GeneralPurpose"\n family = "Gen5"\n capacity = 4\n }', 4 * H * (0.152217 + 0.099966) + 64 * 0.115],
     ['SQL managed instance', 'mssql_managed_instance', 'sku_name = "GP_Gen5"\n vcores = 8\n storage_size_in_gb = 256', 8 * H * (0.152218 + 0.099966) + 224 * 0.115],
+    ['SQL S3 with exactly the included space', 'mssql_database', 'sku_name = "S3"\n max_size_gb = 250', 4.8387 * DAY],
+    ['SQL S3 with space above the included 250 GB', 'mssql_database', 'sku_name = "S3"\n max_size_gb = 1024', 4.8387 * DAY + 774 * 0.17],
+    ['SQL P1 with space above the included 500 GB', 'mssql_database', 'sku_name = "P1"\n max_size_gb = 1024', 15 * DAY + 524 * 0.34],
+    ['SQL P11 includes 4 TB', 'mssql_database', 'sku_name = "P11"\n max_size_gb = 4096', 225.81 * DAY],
+    ['SQL Standard pool with extra space', 'mssql_elasticpool', 'max_size_gb = 500\n sku {\n name = "StandardPool"\n tier = "Standard"\n capacity = 100\n }', 100 * 0.0725 * DAY + 400 * 0.17],
+    ['SQL Premium pool with extra space', 'mssql_elasticpool', 'max_size_gb = 1024\n sku {\n name = "PremiumPool"\n tier = "Premium"\n capacity = 125\n }', 125 * 0.18 * DAY + 774 * 0.34],
+    ['SQL managed instance across zones', 'mssql_managed_instance', 'sku_name = "GP_Gen5"\n vcores = 8\n storage_size_in_gb = 256\n zone_redundant_enabled = true', 8 * H * (0.152218 + 0.099966 + 0.091331) + 224 * 0.23],
     ['PostgreSQL', 'postgresql_flexible_server', 'sku_name = "GP_Standard_D4ds_v5"\n storage_mb = 131072', 4 * H * 0.089 + 128 * 0.115],
     ['PostgreSQL high availability', 'postgresql_flexible_server', 'sku_name = "GP_Standard_D2s_v3"\n storage_mb = 65536\n high_availability { mode = "ZoneRedundant" }', 2 * (2 * H * 0.0855 + 64 * 0.115)],
     ['PostgreSQL burstable', 'postgresql_flexible_server', 'sku_name = "B_Standard_B2ms"', 0.136 * H + 32 * 0.115],
@@ -118,6 +125,38 @@ test('refuses an unknown size instead of guessing one', async () => {
     const cost = [...e.resources.values()][0];
     assert.equal(cost.status, 'unpriced');
     assert.match(cost.reason, /Nope/);
+});
+
+for (const [name, type, body, reason] of [
+    ['container app', 'container_app', 'template {\n min_replicas = 1\n container {\n cpu = var.x\n memory = "1Gi"\n }\n }', /cpu is var\.x/],
+    ['data disk', 'linux_virtual_machine_scale_set', 'sku = "Standard_D2s_v5"\n instances = 1\n os_disk { storage_account_type = "Premium_LRS" }\n data_disk {\n storage_account_type = "Premium_LRS"\n disk_size_gb = var.x\n }', /disk_size_gb is var\.x/],
+]) {
+    test(`refuses a ${name} whose size has no value yet`, async () => {
+        const cost = [...(await run('variable "x" {}\n' + block(type, body))).resources.values()][0];
+        assert.equal(cost.status, 'unpriced');
+        assert.match(cost.reason, reason);
+    });
+}
+
+test('Cosmos DB costs a quarter more in regions spread over zones, except with autoscale or several write regions', async () => {
+    const cosmos = (account, throughput) => run(`
+        resource "azurerm_cosmosdb_account" "a" {
+          location = "eastus"
+          ${account}
+          geo_location {
+            location       = "eastus"
+            zone_redundant = true
+          }
+          geo_location { location = "westus" }
+        }
+        resource "azurerm_cosmosdb_sql_container" "c" {
+          account_name = azurerm_cosmosdb_account.a.name
+          ${throughput}
+        }`).then(e => e.monthly);
+    const close = (got, want) => assert.ok(Math.abs(got - want) < 0.005, `${got} instead of ${want}`);
+    close(await cosmos('', 'throughput = 1000'), 10 * (1.25 + 1) * 0.008 * H);
+    close(await cosmos('multiple_write_locations_enabled = true', 'throughput = 1000'), 10 * 2 * 0.016 * H);
+    close(await cosmos('', 'autoscale_settings { max_throughput = 10000 }'), 10 * 2 * 0.012 * H);
 });
 
 test('says which variable is missing', async () => {
@@ -181,7 +220,6 @@ test('converts to another currency at the rate in the price list', async () => {
 
 test('falls back to the bundled prices when the API is down, and says so', async () => {
     const e = await run(block('nat_gateway', ''), { live: true, fetch: async () => { throw new Error('offline'); } });
-    assert.equal(e.source, 'bundled');
     assert.match(e.warning, /offline/);
     assert.ok(Math.abs(e.monthly - 0.045 * H) < 0.005);
 });

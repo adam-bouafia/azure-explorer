@@ -35,6 +35,27 @@ test('Bicep: functions, types and decorators', () => {
     assert.equal(value('twice(sizes.small)', `@description('a\\'b')\ntype size = 'a' | 'b'\n@allowed([\n 'x'\n 'y'\n])\nparam p string = 'x'\nvar sizes = {\n small: 2 // two\n}\nfunc twice(n int) int => n * 2`), 4);
 });
 
+test('zone redundancy of a managed instance and of Cosmos DB is priced in Bicep too', async () => {
+    const e = await cost(bicep(`resource mi 'Microsoft.Sql/managedInstances@2023-08-01-preview' = {
+  name: 'mi'
+  location: 'eastus'
+  sku: { name: 'GP_Gen5' }
+  properties: { vCores: 4, zoneRedundant: true, storageSizeInGB: 32 }
+}
+resource a 'Microsoft.DocumentDB/databaseAccounts@2023-04-15' = {
+  name: 'a'
+  location: 'eastus'
+  properties: { locations: [ { locationName: 'eastus', isZoneRedundant: true } ] }
+}
+resource d 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2023-04-15' = {
+  parent: a
+  name: 'd'
+  properties: { options: { throughput: 1000 } }
+}`));
+    assert.ok(e.resources.get('mi').lines.some(l => l.label === 'Zone redundancy' && l.quantity === 4));
+    assert.equal(e.resources.get('d').lines[0].quantity, 12.5);
+});
+
 test('a loop makes one resource per step, and a false condition none', () => {
     const p = bicep(`param on bool = false
 resource a 'Microsoft.Network/virtualNetworks@2024-05-01' = [for n in ['x', 'y']: { name: 'v-\${n}' }]
