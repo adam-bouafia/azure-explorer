@@ -17,6 +17,8 @@ interface CostLine {
     /** Name to set in cost.usage; the line counts only when it is set. */
     usage?: string;
     meter: string;
+    /** What to look for when asking for the reserved price. */
+    row: { service: string; region: string; product: string; sku: string; meter: string; armSku?: string };
 }
 interface ResourceCost {
     address: string;
@@ -126,6 +128,7 @@ async function instance(r: Resource, attrs: Attrs, all: Map<string, Resource>, b
         const paid = rows.find(x => x.price > 0) ?? rows[0];
         lines.push({
             label: line.label, quantity, unitPrice: paid.price, unit: paid.unit, meter: `${paid.product}, ${paid.meter}`, usage: line.usage,
+            row: { service: line.service, region, product: paid.product, sku: paid.sku, meter: paid.meter, armSku: line.armSku },
             monthly: charge(rows, quantity, !line.usage),
         });
     }
@@ -192,4 +195,48 @@ function charge(tiers: PriceRow[], quantity: number, running: boolean): number {
     const units = quantity / unitSize(tiers[0].unit);
     const once = tiers.reduce((sum, t, i) => sum + Math.max(0, Math.min(units, tiers[i + 1]?.from ?? Infinity) - t.from) * t.price, 0);
     return once * (running ? perMonth(tiers[0].unit) : 1);
+}
+
+/** What the same resources cost per month with a reservation, for those that can be reserved. */
+export interface Reserved { years: 1 | 3; monthly: number; resources: Map<string, number> }
+
+/** One vCore is "1 vCore" when paid by the hour and "vCore" when reserved. */
+const unnumbered = (sku: string) => sku.replace(/^1 (?=vCore)| ZR(?= Zone)/g, '');
+
+/** Only with live prices: the built-in list has no reservations. What Azure does not reserve keeps its normal price.
+ * shortcut: Azure Cache for Redis has other meter names when reserved, so it keeps its normal price until that is mapped. */
+export async function reserved(estimate: Estimate, prices: PriceBookOptions): Promise<Reserved[]> {
+    if (!prices.live || estimate.warning) { return []; }
+    const book = new PriceBook(prices), rate = await book.rate();
+    const out: Reserved[] = ([1, 3] as const).map(years => ({ years, monthly: estimate.monthly, resources: new Map() }));
+    await Promise.all([...estimate.resources.values()].filter(c => c.status === 'priced').map(async c => {
+        for (const l of c.lines) {
+            if (l.usage || !l.monthly) { continue; }
+            // A reservation covers the machine and not Windows on it, so it is compared with the same machine without Windows.
+            const { sku, meter, ...row } = l.row, query = { ...row, product: row.product.replace(/ Windows$/, '') };
+            const same = async (term: boolean) => (await book.rows({ ...query, term })).filter(r => unnumbered(r.sku) === unnumbered(sku) && r.meter === meter);
+            const terms = await same(true), normal = query.product === row.product ? l.monthly : (await same(false))[0]?.price * l.quantity * HOURS * rate;
+            for (const o of out) {
+                // The price is for the whole term, of one unit.
+                const term = terms.find(r => r.years === o.years), saving = term ? normal - term.price / (12 * o.years) * l.quantity * rate : 0;
+                if (!(saving > 0)) { continue; }
+                o.monthly -= saving;
+                o.resources.set(c.address, (o.resources.get(c.address) ?? c.monthly) - saving);
+            }
+        }
+    }));
+    book.save();
+    return out.filter(o => o.resources.size);
+}
+
+/** What changed between two versions of the same project. */
+export interface Difference { total: number; rows: { address: string; before?: number; after?: number }[] }
+
+export function difference(before: Estimate, after: Estimate): Difference {
+    const cost = (e: Estimate, address: string) => e.resources.get(address)?.monthly;
+    const rows = [...new Set([...after.resources.keys(), ...before.resources.keys()])]
+        .map(address => ({ address, before: cost(before, address), after: cost(after, address) }))
+        .filter(r => Math.abs((r.after ?? 0) - (r.before ?? 0)) >= 0.005)
+        .sort((a, b) => Math.abs((b.after ?? 0) - (b.before ?? 0)) - Math.abs((a.after ?? 0) - (a.before ?? 0)));
+    return { total: after.monthly - before.monthly, rows };
 }

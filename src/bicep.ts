@@ -196,13 +196,14 @@ class Parser {
 
     private resource(): void {
         const { line } = this.toks[this.p - 1], name = this.name(), inside = this.inside;
-        let type = this.text().split('@')[0];
+        const full = this.text();
+        let [type] = full.split('@');
         if (inside && !type.includes('.')) { type = `${this.out.resources.find(r => r.symbol === inside)!.type}/${type}`; }
         const existing = this.take('existing');
         this.need('=');
         const symbol = inside ? `${inside}::${name}` : name;
         // Listed before its body is read, because resources nested in it look their parent up.
-        const declared = { symbol, type, existing, line, inside, body: literal({}) as Expr };
+        const declared = { symbol, type, head: `resource ${name} '${full}' = {`, existing, line, inside, body: literal({}) as Expr };
         this.out.resources.push(declared);
         this.inside = symbol;
         Object.assign(declared, this.deployed());

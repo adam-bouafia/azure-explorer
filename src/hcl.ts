@@ -27,8 +27,10 @@ export type Expr =
     | { t: 'lambda'; params: string[]; body: Expr }
     | { t: 'raw'; src: string };
 
-export interface Block { type: string; labels: string[]; line: number; body: Body }
-export interface Body { attrs: Record<string, Expr>; blocks: Block[] }
+/** Where something is in the source. */
+interface Span { from: number; to: number }
+export interface Block { type: string; labels: string[]; line: number; body: Body; span: Span }
+export interface Body { attrs: Record<string, Expr>; blocks: Block[]; /** `value` is where the part after the = starts. */ spans: Record<string, Span & { value: number }> }
 
 interface Token { k: 'id' | 'num' | 'str' | 'op' | 'nl' | 'eof'; s: string; parts?: (string | Expr)[]; line: number; at: number; end: number }
 
@@ -157,7 +159,8 @@ class Parser {
     only(): Expr { this.skip(); const e = this.expr(); this.skip(); if (this.cur.k !== 'eof') { this.fail('unexpected text'); } return e; }
 
     body(end: 'eof' | '}', opened?: Token): Body {
-        const body: Body = { attrs: {}, blocks: [] };
+        const body: Body = { attrs: {}, blocks: [], spans: {} };
+        const until = () => this.toks[this.p - 1].end;
         for (;;) {
             this.skip();
             if (end === '}' ? this.take('}') : this.cur.k === 'eof') { return body; }
@@ -165,11 +168,17 @@ class Parser {
             const name = this.cur;
             if (name.k !== 'id' && name.k !== 'str') { this.fail('expected a name'); }
             this.p++;
-            if (this.take('=')) { body.attrs[text(name)] = this.expr(); continue; }
+            if (this.take('=')) {
+                const value = this.cur.at;
+                body.attrs[text(name)] = this.expr();
+                body.spans[text(name)] = { from: name.at, to: until(), value };
+                continue;
+            }
             const labels: string[] = [];
             while (this.cur.k === 'str' || this.cur.k === 'id') { labels.push(text(this.cur)); this.p++; }
             this.need('{');
-            body.blocks.push({ type: name.s, labels, line: name.line, body: this.body('}', name) });
+            const inner = this.body('}', name);
+            body.blocks.push({ type: name.s, labels, line: name.line, body: inner, span: { from: name.at, to: until() } });
         }
     }
 

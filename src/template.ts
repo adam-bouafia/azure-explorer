@@ -10,7 +10,7 @@ export interface Declared {
     /** The object with name, location, properties and so on. */
     body: Expr;
 }
-export interface ResourceDeclaration extends Declared { type: string; existing: boolean; /** Symbol of the resource it is nested in. */ inside?: string }
+export interface ResourceDeclaration extends Declared { type: string; /** How it starts in Bicep: resource x 'type@version' = */ head?: string; existing: boolean; /** Symbol of the resource it is nested in. */ inside?: string }
 export interface ModuleDeclaration extends Declared { source: string; /** A template written inside the deployment. */ template?: Template; /** Its expressions see the parameters of the template around it. */ outer?: boolean }
 export interface Template {
     file: string;

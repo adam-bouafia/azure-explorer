@@ -3,8 +3,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { Project } from './terraform';
-import { findRoots, folderOf, isAzureFile, load, rootOf, valueFiles } from './project';
-import { Estimate, Usage, estimate } from './pricing/estimate';
+import { findRoots, folderOf, isAzureFile, load, pictureOf, rootOf, valueFiles } from './project';
+import { atLastCommit } from './git';
+import { edits } from './edit';
+import { lenses } from './lens';
+import { Difference, Estimate, Reserved, Usage, difference, estimate, reserved } from './pricing/estimate';
 import { Budget, Plan, fit } from './pricing/budget';
 import { Finding, SEVERITIES, Severity, findings } from './security';
 import { buildGraph } from './graph';
@@ -16,6 +19,7 @@ import { toPng } from './png';
 
 const settings = () => vscode.workspace.getConfiguration('azureExplorer');
 const PREFIX = 'azureExplorer.';
+const BEFORE = 'azure-explorer-before';
 interface Property { type: string; description: string; enum?: string[]; enumDescriptions?: string[] }
 /** The settings as package.json declares them: the side view is built from this list. */
 const sections = (context: vscode.ExtensionContext): { title: string; properties: Record<string, Property> }[] => context.extension.packageJSON.contributes.configuration;
@@ -64,8 +68,17 @@ export function activate(context: vscode.ExtensionContext) {
     command('exportPNG', async () => explorer.export('png'));
     command('exportSVG', async () => explorer.export('svg'));
 
+    // Behind the price above a resource, so it is not in the list of commands.
+    command('show', async (dir: string, address: string) => explorer.open(dir, true, { pick: address }));
+
     let timer: NodeJS.Timeout | undefined;
+    // Also what git and other programs change.
+    const files = vscode.workspace.createFileSystemWatcher('**/*.{tf,tfvars,bicep,bicepparam}');
+    for (const changed of [files.onDidChange, files.onDidCreate, files.onDidDelete]) { context.subscriptions.push(changed(() => explorer.forget())); }
     context.subscriptions.push(
+        files,
+        vscode.workspace.registerTextDocumentContentProvider(BEFORE, { provideTextDocumentContent: uri => explorer.before.get(uri.path) }),
+        vscode.languages.registerCodeLensProvider({ scheme: 'file', pattern: '**/*.{tf,bicep,json,jsonc}' }, explorer),
         vscode.workspace.onDidSaveTextDocument(document => {
             if (!isAzureFile(document.fileName)) { return; }
             clearTimeout(timer);
@@ -100,20 +113,33 @@ function projectOf(file: string): string | undefined {
     return rootOf(file, findRoots(workspace ?? folder)) ?? (/\.(bicep|jsonc?)$/.test(file) ? file : folder);
 }
 
-interface Model { project: Project; findings: Finding[]; estimate?: Estimate; plan?: Plan }
+interface Model { project: Project; findings: Finding[]; estimate?: Estimate; plan?: Plan; since?: Difference; reserved?: Reserved[] }
+/** What the panel shows first. */
+interface Start { tab?: string; pick?: string }
 
-class Explorer {
+class Explorer implements vscode.CodeLensProvider {
     private panel?: vscode.WebviewPanel;
     private sidebar?: vscode.WebviewView;
     private dir?: string;
     private model?: Model;
     private ready = false;
+    private start: Start = {};
+    /** Worked out once per project, until a file or a setting changes. */
+    private readonly models = new Map<string, Promise<Model>>();
+    private readonly roots = new Map<string, string | undefined>();
+    private readonly overBudget = new Set<string>();
+    /** The text of files before the plan was filled in, by path. */
+    readonly before = new Map<string, string>();
+    private readonly forgotten = new vscode.EventEmitter<void>();
+    readonly onDidChangeCodeLenses = this.forgotten.event;
     /** Only the newest load may draw: a slow price request must not overwrite a later save. */
     private turn = 0;
 
+    private readonly snapshotFile: string;
     private readonly status = vscode.window.createStatusBarItem('azure-explorer', vscode.StatusBarAlignment.Right);
 
     constructor(private readonly context: vscode.ExtensionContext) {
+        this.snapshotFile = path.join(context.extensionPath, 'data', 'prices.json.gz');
         this.status.name = 'Azure Explorer';
         this.status.text = '$(azure-explorer) Azure Explorer';
         this.status.accessibilityInformation = { label: 'Azure Explorer: map and settings', role: 'button' };
@@ -124,7 +150,8 @@ class Explorer {
         this.drawSettings();
     }
 
-    async open(dir: string, reveal = true) {
+    async open(dir: string, reveal = true, start: Start = {}) {
+        this.start = start;
         if (this.dir !== dir) { this.model = undefined; }
         this.dir = dir;
         if (this.panel) { if (reveal) { this.panel.reveal(); } } else { this.createPanel(); }
@@ -132,17 +159,40 @@ class Explorer {
         await this.refresh();
     }
 
+    forget() {
+        this.models.clear();
+        this.roots.clear();
+        this.forgotten.fire();
+    }
+
     async refresh() {
+        this.forget();
         if (!this.panel || !this.dir) { return; }
         const turn = ++this.turn, dir = this.dir;
         const project = load(dir, this.varFile(dir));
         this.model = { project, findings: findings(project), estimate: undefined };
         // The map is there at once; prices follow when they arrive.
         this.draw(settings().get('cost.showEstimates', true));
-        const model = await this.priced(this.model, dir);
+        const model = await this.load(dir, this.model);
         if (turn !== this.turn) { return; }
         this.model = model;
         this.draw(false);
+        if (!model.estimate) { return; }
+        const [since, terms] = await Promise.all([this.since(model, dir), reserved(model.estimate, this.prices()).catch(() => [])]);
+        if (turn !== this.turn || !since && !terms.length) { return; }
+        this.model = { ...model, since, reserved: terms };
+        this.draw(false);
+    }
+
+    /** What the changes since the last commit cost. */
+    private async since(model: Model, dir: string): Promise<Difference | undefined> {
+        const file = this.varFile(dir);
+        const old = await atLastCommit(dir, async root => {
+            const project = load(root, file && fs.existsSync(path.join(folderOf(root), file)) ? file : undefined);
+            return project.problems.length ? undefined : this.estimated(project);
+        });
+        // Prices of today against prices of the built-in list would show a change that is not in the code.
+        return old && old.warning === model.estimate!.warning && !model.project.problems.length ? difference(old, model.estimate!) : undefined;
     }
 
     /** An open map goes along when you open a file of another project. */
@@ -155,14 +205,61 @@ class Explorer {
 
     async saved(file: string) {
         await this.refresh();
-        if (!settings().get('autoGenerateOnSave', true)) { return; }
-        const dir = projectOf(file), name = settings().get('outputFileName', 'architecture.png');
-        if (!dir) { return; }
-        const folder = folderOf(dir), target = path.resolve(folder, name);
-        if (!target.startsWith(folder + path.sep)) { throw new Error(`outputFileName must stay inside the project folder: ${name}`); }
+        const dir = projectOf(file), picture = settings().get('autoGenerateOnSave', true);
+        if (!dir || !picture && !this.budget(dir)?.amount) { return; }
         const model = await this.load(dir);
+        void this.warn(model, dir);
+        if (!picture) { return; }
+        const target = pictureOf(dir, settings().get('outputFileName', 'architecture.png'));
         if (model.project.problems.length || !model.project.resources.some(r => /^(azurerm|arm)_/.test(r.type))) { return; } // keep the last good picture
         await this.write(model, target);
+    }
+
+    /** Once, when a save goes over the budget; again only after it was under it. */
+    private async warn({ plan, estimate }: Model, dir: string) {
+        const over = !!plan && plan.before > plan.budget + 0.005;
+        if (!over) { this.overBudget.delete(dir); }
+        if (!over || this.overBudget.has(dir)) { return; }
+        this.overBudget.add(dir);
+        const amount = (n: number) => money(n, estimate!.currency), show = 'Show what fits';
+        if (await vscode.window.showWarningMessage(`${label(dir)} costs ${amount(plan.before)} per month. That is ${amount(plan.before - plan.budget)} over your budget of ${amount(plan.budget)}.`, show)) {
+            await this.open(dir, true, { tab: 'budget' });
+        }
+    }
+
+    async provideCodeLenses(document: vscode.TextDocument): Promise<vscode.CodeLens[]> {
+        const file = document.fileName;
+        if (!settings().get('cost.showInCode', true) || !settings().get('cost.showEstimates', true) || !isAzureFile(file)) { return []; }
+        if (!this.roots.has(file)) { this.roots.set(file, projectOf(file)); }
+        const dir = this.roots.get(file);
+        if (!dir) { return []; }
+        const { project, estimate } = await this.load(dir);
+        return lenses(project, estimate!, path.relative(folderOf(dir), file), document.getText()).map(({ line, title, address }) =>
+            new vscode.CodeLens(new vscode.Range(line, 0, line, 0), { title, tooltip: 'Show it on the map', command: 'azure-explorer.show', arguments: [dir, address] }));
+    }
+
+    /** Fills the plan in without saving, and opens the old code next to the new. */
+    private async applyPlan(dir: string) {
+        const { project, plan } = this.model ?? {};
+        if (!project || !plan?.changes.length) { return; }
+        const at = (file: string) => vscode.Uri.file(path.resolve(folderOf(dir), file));
+        const names = [...new Set(plan.changes.map(c => project.resources.find(r => r.address === c.address)!.file))];
+        const documents = new Map(await Promise.all(names.map(async f => [f, await vscode.workspace.openTextDocument(at(f))] as const)));
+        if ([...documents.values()].some(d => d.isDirty)) { throw new Error('Save your files first: the suggestion belongs to the saved code.'); }
+        const { files, manual } = edits(project, plan, new Map([...documents].map(([f, d]) => [f, d.getText()])));
+        if (manual.length) { void vscode.window.showWarningMessage(`Change these yourself, because a variable or a shared module sets the size: ${manual.join(', ')}.`); }
+        if (!files.size) { return; }
+        const edit = new vscode.WorkspaceEdit();
+        for (const [file, list] of files) {
+            const document = documents.get(file)!;
+            this.before.set(document.uri.path, document.getText());
+            for (const e of list) { edit.replace(document.uri, new vscode.Range(document.positionAt(e.from), document.positionAt(e.to)), e.text); }
+        }
+        if (!await vscode.workspace.applyEdit(edit)) { throw new Error('VS Code could not change the files. Are they read-only?'); }
+        for (const file of files.keys()) {
+            const { uri } = documents.get(file)!;
+            await vscode.commands.executeCommand('vscode.diff', uri.with({ scheme: BEFORE, query: `${Date.now()}` }), uri, `${path.basename(file)}: before and after`, { viewColumn: this.besideThePanel(), preview: false });
+        }
     }
 
     async export(kind: 'png' | 'svg') {
@@ -177,22 +274,27 @@ class Explorer {
         if (open) { await vscode.commands.executeCommand('vscode.open', target); }
     }
 
-    private async load(dir: string): Promise<Model> {
-        if (this.dir === dir && this.model?.estimate) { return this.model; } // the panel has just worked it out
-        const project = load(dir, this.varFile(dir));
-        return this.priced({ project, findings: findings(project) }, dir);
+    private load(dir: string, read?: Model): Promise<Model> {
+        let model = this.models.get(dir);
+        if (!model) {
+            const project = read?.project ?? load(dir, this.varFile(dir));
+            this.models.set(dir, model = this.priced({ project, findings: read?.findings ?? findings(project) }, dir));
+            model.catch(() => this.models.delete(dir));
+        }
+        return model;
     }
+
+    private prices() {
+        const s = settings();
+        return { snapshotFile: this.snapshotFile, cacheDir: this.context.globalStorageUri.fsPath, live: s.get('cost.livePrices', true), currency: s.get('cost.currency', 'USD') };
+    }
+    private estimated(project: Project) { return estimate(project, this.prices(), settings().get<Usage>('cost.usage', {}), settings().get('cost.region', '')); }
 
     private async priced(model: Model, dir: string): Promise<Model> {
         const s = settings();
         if (!s.get('cost.showEstimates', true)) { return model; }
-        const snapshotFile = path.join(this.context.extensionPath, 'data', 'prices.json.gz'), usage = s.get<Usage>('cost.usage', {}), region = s.get('cost.region', '');
-        const priced = await estimate(model.project, {
-            snapshotFile, cacheDir: this.context.globalStorageUri.fsPath,
-            live: s.get('cost.livePrices', true), currency: s.get('cost.currency', 'USD')
-        }, usage, region);
-        const budget = this.budget(dir);
-        return { ...model, estimate: priced, plan: budget?.amount ? await fit(model.project, priced, budget, snapshotFile, usage, region) : undefined };
+        const priced = await this.estimated(model.project), budget = this.budget(dir);
+        return { ...model, estimate: priced, plan: budget?.amount ? await fit(model.project, priced, budget, this.snapshotFile, s.get<Usage>('cost.usage', {}), s.get('cost.region', '')) : undefined };
     }
 
     private drawing(model: Model, title?: string) {
@@ -219,8 +321,9 @@ class Explorer {
         const root = this.dir!;
         const files = valueFiles(root);
         const tags = settings().get('compliance.showTagBadges', true) ? settings().get<string[]>('compliance.requiredTags', []) : [];
-        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' }, this.model.plan, this.budget(root)?.keep);
-        void this.panel.webview.postMessage({ type: 'show', svg, dark, pricing, view, currency: settings().get('cost.currency', 'USD'), currencies: options('cost.currency', this.context) });
+        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' }, this.model.plan, this.budget(root)?.keep, this.model.since, this.model.reserved);
+        void this.panel.webview.postMessage({ type: 'show', svg, dark, pricing, view, currency: settings().get('cost.currency', 'USD'), currencies: options('cost.currency', this.context), ...this.start });
+        this.start = {};
         this.drawSettings();
     }
 
@@ -239,6 +342,8 @@ class Explorer {
         await this.context.workspaceState.update('budgets', { ...all, [`${dir}|${this.varFile(dir) ?? ''}`]: { ...now, ...change } });
         await this.refresh();
     }
+
+    private besideThePanel() { return this.panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One; }
 
     private createPanel() {
         const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
@@ -264,8 +369,7 @@ class Explorer {
         } else if (m.type === 'open') {
             const document = await vscode.workspace.openTextDocument(path.resolve(folderOf(dir), String(m.file)));
             const at = new vscode.Position(Math.max(0, Number(m.line) - 1 || 0), 0);
-            const beside = this.panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
-            await vscode.window.showTextDocument(document, { viewColumn: beside, selection: new vscode.Range(at, at) });
+            await vscode.window.showTextDocument(document, { viewColumn: this.besideThePanel(), selection: new vscode.Range(at, at) });
         } else if (m.type === 'usage') {
             const amount = Number(m.amount), usage = settings().get<Usage>('cost.usage', {});
             if (!Number.isFinite(amount) || amount < 0) { return; }
@@ -273,6 +377,8 @@ class Explorer {
         } else if (m.type === 'budget') {
             const amount = Number(m.amount);
             if (Number.isFinite(amount) && amount >= 0) { await this.setBudget(dir, { amount, currency: settings().get('cost.currency', 'USD') }); }
+        } else if (m.type === 'apply') {
+            await this.applyPlan(dir);
         } else if (m.type === 'keep') {
             const id = String(m.id), others = (this.budget(dir)?.keep ?? []).filter(k => k !== id);
             await this.setBudget(dir, { keep: m.on ? [...others, id] : others });

@@ -10,8 +10,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as zlib from 'zlib';
 
-interface PriceQuery { service: string; region: string; product?: string; armSku?: string }
-export interface PriceRow { product: string; sku: string; meter: string; unit: string; price: number; from: number }
+interface PriceQuery { service: string; region: string; product?: string; armSku?: string; /** Reservations instead of pay-as-you-go. */ term?: boolean }
+export interface PriceRow { product: string; sku: string; meter: string; unit: string; price: number; from: number; years?: number }
 
 /** Thrown when live prices are needed and the API cannot be reached. */
 export class PricesUnavailable extends Error {}
@@ -79,7 +79,7 @@ export class PriceBook {
     }
 
     rows(q: PriceQuery, currency = 'USD'): Promise<PriceRow[]> {
-        const key = [q.service, q.region, q.product ?? '', q.armSku ?? '', currency].join('|');
+        const key = [q.service, q.region, q.product ?? '', q.armSku ?? '', currency, ...(q.term ? ['term'] : [])].join('|');
         let found = this.pending.get(key);
         if (!found) { this.pending.set(key, found = this.load(q, key, currency)); }
         return found;
@@ -106,7 +106,7 @@ export class PriceBook {
     private async download(q: PriceQuery, currency: string): Promise<PriceRow[]> {
         const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
         const filter = [
-            `serviceName eq ${quote(q.service)}`, `armRegionName eq ${quote(q.region)}`, `priceType eq 'Consumption'`,
+            `serviceName eq ${quote(q.service)}`, `armRegionName eq ${quote(q.region)}`, `priceType eq '${q.term ? 'Reservation' : 'Consumption'}'`,
             q.product && `productName eq ${quote(q.product)}`, q.armSku && `armSkuName eq ${quote(this.spelling(q.armSku))}`
         ].filter(Boolean).join(' and ');
         const rows: PriceRow[] = [];
@@ -114,7 +114,7 @@ export class PriceBook {
         while (url) {
             const page = await this.get(url);
             for (const r of page.Items ?? []) {
-                rows.push({ product: r.productName, sku: r.skuName, meter: r.meterName, unit: r.unitOfMeasure, price: r.retailPrice, from: r.tierMinimumUnits });
+                rows.push({ product: r.productName, sku: r.skuName, meter: r.meterName, unit: r.unitOfMeasure, price: r.retailPrice, from: r.tierMinimumUnits, ...(r.reservationTerm ? { years: parseInt(r.reservationTerm) } : {}) });
             }
             url = typeof page.NextPageLink === 'string' && page.NextPageLink.startsWith('https://prices.azure.com') ? page.NextPageLink : undefined;
         }

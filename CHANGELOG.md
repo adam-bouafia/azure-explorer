@@ -2,6 +2,18 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.6.0] - 2026-12-27
+
+### Added
+- What your change costs: "+€34.00 since your last commit", with every resource that was added, removed
+  or changed. Works with the git on your computer
+- The price above each resource in the code. Click it to see the resource on the map
+- "Put the changes in my files" in the Budget tab: fills the suggestion in your Terraform files and shows
+  the old and the new code. Save to keep it, or undo it
+- The suggestion for a budget is written as Bicep too
+- A warning when you save a change that takes the project over its budget
+- What each resource and the whole project cost with a reservation of 1 or 3 years
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

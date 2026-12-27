@@ -87,6 +87,9 @@ h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
 .detail dt { color: var(--soft); } .detail dd { margin: 0; overflow-wrap: anywhere; }
 .detail p { margin: 6px 0; }
 .receipt { width: 100%; margin: 4px 0 8px; border-collapse: collapse; }
+#cost > .receipt { width: calc(100% - 32px); margin-inline: 16px; }
+#since { margin-top: 4px; font-size: 12px; }
+#since[hidden] { display: none; }
 .receipt td { padding: 5px 0; border-top: 1px dashed var(--line); vertical-align: top; }
 .receipt td:last-child { padding-left: 12px; font: 600 14px/1.4 var(--map); text-align: right; white-space: nowrap; }
 .receipt small, .note { display: block; color: var(--soft); font-size: 12px; }

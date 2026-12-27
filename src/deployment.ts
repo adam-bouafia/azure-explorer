@@ -327,13 +327,13 @@ class Deployment {
         for (const d of this.template.resources) {
             if (d.existing) { this.items(d); continue; }
             const { list, unknown: open } = this.items(d);
-            for (const item of list) { this.add(d.type, item.id, item.key < 0 ? undefined : item.body(), d.symbol || `${d.type.split('/').pop()}/${textOf(item.name)}`, d.line, unknown || open); }
+            for (const item of list) { this.add(d.type, item.id, item.key < 0 ? undefined : item.body(), d.symbol || `${d.type.split('/').pop()}/${textOf(item.name)}`, d.line, unknown || open, d.head); }
         }
         for (const m of this.template.modules) { const c = this.child(m); c.items.forEach(d => d.collect(unknown || c.unknown)); }
     }
 
     /** `body` is undefined for a resource whose condition is false. */
-    private add(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean): void {
+    private add(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, head?: string): void {
         const address = this.prefix + symbol.replace(/::/g, '.');
         const { registry, project } = this;
         registry.addresses.set(id.toLowerCase(), address);
@@ -350,12 +350,12 @@ class Deployment {
         // A part has no region in the code; its parent or its resource group has.
         const attrs: Attrs = { ...what.attrs, ...(inGroup ? { resource_group_name: name } : {}) };
         if (attrs.location === undefined && isKnown(location) && inGroup && !type.slice(type.indexOf('/') + 1).includes('/')) { attrs.location = location; }
-        entry.resource.instances.push({ key: entry.resource.instances.length, attrs, notes: what.notes });
+        entry.resource.instances.push({ key: entry.resource.instances.length, attrs, notes: what.notes, arm: head ? { type, head, body } : undefined });
         entry.bodies.push({ body, id });
-        this.inline(type, id, body, symbol, line, countUnknown);
+        this.inline(type, id, body, symbol, line, countUnknown, !!head);
     }
 
-    private inline(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean): void {
+    private inline(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, bicep: boolean): void {
         for (const [key, childType] of INLINE[type.toLowerCase()] ?? []) {
             const parts = plain(body.properties) ? body.properties[key] : undefined;
             if (!Array.isArray(parts)) { continue; }
@@ -364,7 +364,8 @@ class Deployment {
                 if (!plain(part)) { continue; }
                 const name = textOf(part.name ?? key), child = `${id}/${childType}/${name}`;
                 if (this.registry.items.has(child.toLowerCase())) { continue; }
-                this.add(`${type}/${childType}`, child, childType === 'agentPools' ? { name: part.name, properties: part } : part, `${symbol}.${name}`, line, countUnknown);
+                this.add(`${type}/${childType}`, child, childType === 'agentPools' ? { name: part.name, properties: part } : part, `${symbol}.${name}`, line, countUnknown,
+                    bicep && childType === 'agentPools' ? `{ // ${name}, in ${key} of ${symbol.split('::').pop()}` : undefined);
             }
             if (childType !== 'agentPools') { body.properties = { ...body.properties, [key]: undefined }; }
         }

@@ -10,6 +10,12 @@ const isTemplate = (root: string) => /\.(bicep|json|jsonc)$/.test(root) && !fs.s
 export const isAzureFile = (file: string) => /\.(tf|tfvars|bicep|bicepparam)$/.test(file) || /\.jsonc?$/.test(file) && fs.existsSync(file) && /schema\.management\.azure\.com\/schemas\/[^"]*deployment(Template|Parameters)\.json/i.test(head(file));
 export const folderOf = (root: string) => isTemplate(root) ? path.dirname(root) : root;
 export const load = (root: string, varFile?: string): Project => isTemplate(root) ? loadDeployment(root, varFile) : loadProject(root, varFile);
+/** Where the picture goes. The name can come from a workspace's settings, so it must not lead out of the project. */
+export function pictureOf(root: string, name: string): string {
+    const folder = path.resolve(folderOf(root)), target = path.resolve(folder, name);
+    if (!target.startsWith(folder + path.sep)) { throw new Error(`outputFileName must stay inside the project folder: ${name}`); }
+    return target;
+}
 /** Files with values that the user can choose between: test.tfvars, prod.bicepparam, azuredeploy.parameters.json. */
 export const valueFiles = (root: string): string[] => isTemplate(root) ? parameterFiles(root)
     : fs.readdirSync(root).filter(f => f.endsWith('.tfvars') && f !== 'terraform.tfvars' && !f.endsWith('.auto.tfvars'));

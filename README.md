@@ -73,7 +73,12 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
   each line, for example `3 × €0.2097 per hour × 730 hours`.
 - **Currency**: 21 currencies, in the panel and in the side view, at Microsoft's own rate.
 - **Budget**: fill in what you want to spend per month and get the infrastructure that fits in
-  it, written as Terraform, with what each change saves and costs you. See [Budget](#budget).
+  it, written as Terraform or Bicep, with what each change saves and costs you. See [Budget](#budget).
+- **What your change costs**: "+€34.00 since your last commit", with every resource that was added,
+  removed or changed. It asks the git on your computer, and changes nothing in your repository.
+- **Prices in the code**: above each resource in the editor. Click one to see it on the map. Switch
+  it off under "Prices".
+- **Reserved prices**: what the same setup costs when you commit to it for 1 or 3 years.
 - **Things billed by use**: storage, logs and requests are listed apart and stay out of the total
   until you fill in an amount per month.
 - **Findings**: databases and SSH open to the internet, passwords in the code, public storage, old
@@ -104,7 +109,11 @@ its own price list, and says so.
 **What the total is**: pay-as-you-go list prices for a month of 730 hours, for everything that costs
 money by existing.
 
-**What it is not**: your invoice. Reservations, savings plans, Azure Hybrid Benefit on your
+**Reservations** are shown next to it, never in it: per resource, and for everything together. They
+come from the same API, so they need the live prices. Azure Cache for Redis can be reserved, but is not
+in them yet.
+
+**What it is not**: your invoice. Savings plans, Azure Hybrid Benefit on your
 contract, free credits, taxes and negotiated prices are not in it. Neither is anything billed by use
 until you fill it in.
 
@@ -132,7 +141,7 @@ priced as East US, with a note.
 </p>
 
 Open the **Budget** tab and fill in an amount per month. You get your infrastructure
-for that budget as Terraform: every resource that costs money, with only the lines that decide its
+for that budget as Terraform or Bicep: every resource that costs money, with only the lines that decide its
 price, the new values in colour and the old ones behind them. **Copy the code** takes it along. Below it
 is what each change saves and what it costs you in return. It works in two steps:
 
@@ -149,8 +158,12 @@ If nothing fits, it shows the cheapest setup it found and what still costs the m
   move from vCores to DTUs, by Microsoft's rule that 100 DTUs are about one vCore.
 - **What it never cuts**: firewalls, the web application firewall and the space for your data.
 - **Keep as it is** leaves a resource alone, and the rest is worked out again.
-- **Bicep and ARM** get the same plan as a list of changes, without code.
-- **It only suggests.** Your files are not edited. The code does not say how busy a resource is, so look
+- **Put the changes in my files** (Terraform) fills the new values in and shows the old and the new code.
+  Save to keep them, or undo them. Where the size comes from a variable, or from a module that is used
+  more than once, it tells you to change it there.
+- **Bicep** gets the code to copy. **ARM templates** get the plan as a list of changes, without code.
+- **A warning when you save**, once, when a change takes the project over its budget.
+- **It only suggests.** Nothing in your files changes until you press that button. The code does not say how busy a resource is, so look
   at its CPU and memory use before you make it smaller.
 - **It stays on your computer.** The plan uses the built-in price list and makes no requests. The budget
   is kept in the local storage of VS Code, not in the settings, so it is not synced and not committed.
@@ -161,6 +174,8 @@ If nothing fits, it shows the cheapest setup it found and what still costs the m
 - Your code stays on your computer. The only requests go to `prices.azure.com`, and hold a service
   name, a region and sometimes a machine size.
 - The budget and the plan made for it are never part of a request.
+- To compare with your last commit, the committed files are put in a temporary folder on your computer
+  and deleted right after.
 - Turn off "Use today's prices" and there are no requests at all.
 - Secret values never reach the panel or the pictures. Finding a password in the code shows where it
   is, not what it is.
@@ -204,6 +219,7 @@ Press F5 in VS Code to try your changes in a second window.
 | `src/bicep.ts`, `src/armjson.ts`, `src/deployment.ts` | The same for Bicep and ARM |
 | `src/armtypes.ts` | Which Bicep and ARM types match which Terraform types |
 | `src/pricing/` | Price rules, the price list, the sums, the budget |
+| `src/git.ts`, `src/edit.ts`, `src/lens.ts` | The last commit, the changes in your files, the prices in the code |
 | `src/security.ts` | Findings and tags |
 | `src/graph.ts`, `src/layout.ts`, `src/render.ts` | What is on the map, where, and how it is drawn |
 | `src/extension.ts`, `media/` | VS Code, the panel and the side view |

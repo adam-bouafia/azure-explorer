@@ -4,7 +4,11 @@ import * as path from 'path';
 import { Block, Body, Expr, Lazy, Scope, Unknown, entries, evaluate, isKnown, parseHcl, references, show } from './hcl';
 
 export type Attrs = Record<string, any>;
-export interface Instance { key?: string | number; attrs: Attrs; notes?: string[] }
+export interface Instance {
+    key?: string | number; attrs: Attrs; notes?: string[];
+    /** What a Bicep file says, before it was turned into Terraform's names. `head` is how the code starts there. */
+    arm?: { type: string; head: string; body: any };
+}
 interface Ref { to: string; via: string }
 export interface Resource {
     /** Terraform address without instance keys, e.g. module.web.azurerm_subnet.app */
@@ -96,7 +100,7 @@ class Module {
         try { return parseHcl(fs.readFileSync(file, 'utf8')); }
         catch (e: any) {
             this.project.problems.push({ file: path.relative(this.project.dir, file), message: e.message });
-            return { attrs: {}, blocks: [] };
+            return { attrs: {}, blocks: [], spans: {} };
         }
     }
 

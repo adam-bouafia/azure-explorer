@@ -1,7 +1,8 @@
-/** Writes a plan as Terraform: every resource that costs money, with the attributes that decide the price. */
+/** Writes a plan as Terraform or Bicep: every resource that costs money, with the attributes that decide the price. */
 import { Lazy } from '../hcl';
 import { Attrs, Project, known, list } from '../terraform';
 import { money } from '../render';
+import { bicep } from './arm';
 import { Estimate } from './estimate';
 import { Change, Plan, apply } from './budget';
 
@@ -45,20 +46,20 @@ function body(before: Attrs, after: Attrs, changed: Set<string>, all: boolean, i
 }
 
 export function suggestion(project: Project, estimate: Estimate, plan: Plan): CodeLine[] {
-    // Bicep and ARM files do not have these names, so there is no code to show for them.
-    if (project.language !== 'terraform') { return []; }
+    if (project.language === 'arm') { return []; }
+    const terraform = project.language === 'terraform', comment = terraform ? '#' : '//';
     return project.resources.flatMap((r): CodeLine[] => {
         const cost = estimate.resources.get(r.address);
         if (!cost || !/^(priced|usage|unpriced)$/.test(cost.status) || !r.instances.length) { return []; }
         const change: Change | undefined = plan.changes.find(c => c.address === r.address), sets = change?.sets ?? [], changed = new Set(sets.map(s => s.path));
-        const write = (all: boolean) => r.instances.map(i => body(i.attrs, apply(i.attrs, sets), changed, all));
+        const write = (all: boolean) => r.instances.map(i => terraform ? body(i.attrs, apply(i.attrs, sets), changed, all) : bicep(r.type, i, sets, all));
         const copies = write(true), same = copies.every(c => JSON.stringify(c) === JSON.stringify(copies[0]));
         const amount = cost.status === 'usage' ? 'billed by use, not in the total' : cost.status === 'unpriced' ? 'no price found, not in the total'
             : `${money(cost.monthly - (change?.saving ?? 0), estimate.currency)} per month${change ? `, was ${money(cost.monthly, estimate.currency)}` : ', stays the same'}`;
-        const inner = same ? copies[0] : [...write(false)[0], { text: '  # The rest differs per copy and stays as it is', kind: 'note' } as CodeLine];
-        const head = `resource "${r.type}" "${r.name}" {`;
+        const inner = same ? copies[0] : [...write(false)[0], { text: `  ${comment} The rest differs per copy and stays as it is`, kind: 'note' } as CodeLine];
+        const { arm } = r.instances[0], head = terraform ? `resource "${r.type}" "${r.name}" {` : arm?.head ?? `resource ${r.name.split('::').pop()} '${r.type}' = {`;
         return [
-            { text: `# ${r.file}:${r.line}${r.instances.length > 1 ? `, ${r.instances.length} copies` : ''}, ${amount}`, kind: 'note' },
+            { text: `${comment} ${r.file}:${r.line}${r.instances.length > 1 ? `, ${r.instances.length} copies` : ''}, ${amount}`, kind: 'note' },
             ...(inner.length ? [{ text: head, kind: '' } as CodeLine, ...inner, { text: '}', kind: '' } as CodeLine] : [{ text: `${head}}`, kind: '' } as CodeLine]),
             { text: '', kind: '' },
         ];

@@ -120,7 +120,7 @@
       el('td', l.label, el('small', l.usage && usage(l), l.usage && !l.quantity ? l.formula.replace(/^0 × /, 'at ') : l.formula)), el('td', l.usage && !l.quantity ? '' : l.amount)))),
       r.lines.length > 1 && r.amount && el('tfoot', el('tr', el('td', 'Per month'), el('td', r.amount))));
     return el('div.detail',
-      receipt, r.reason && el('p', r.reason), r.notes.map(n => el('p.note', n)),
+      receipt, r.reserved.length > 0 && el('p.note', `Reserved: ${r.reserved.join(', ')} (per month).`), r.reason && el('p', r.reason), r.notes.map(n => el('p.note', n)),
       el('dl', r.facts.map(([k, v]) => [el('dt', k), el('dd', v)]), el('dt', 'Address'), el('dd', r.id), el('dt', 'Code'), el('dd', codeLink(r)),
         r.missingTags.length > 0 && [el('dt', 'Missing tags'), el('dd.minor', r.missingTags.join(', '))]),
       r.findings.map(f => finding(f)));
@@ -142,6 +142,11 @@
       group('No price found', 'Not in the total. Open one to see why.', r => r.status === 'unpriced');
       group('Paid through another resource', '', r => r.status === 'included');
       group('No charge', '', r => r.status === 'free');
+      if (view.since && !words) parts.push(el('h2', { id: 'changes' }, 'Since your last commit'), el('table.receipt', el('tbody', view.since.rows.map(r => el('tr',
+        el('td', resource(r.id) ? el('button.link', { onclick: () => pick(r.id) }, r.name) : r.name, el('small', `${r.before} → ${r.after}`)), el('td', r.change)))),
+        el('tfoot', el('tr', el('td', 'Per month'), el('td', view.since.total)))));
+      if (view.reserved.length && !words) parts.push(el('h2', 'If you reserve'), el('p', 'What you pay per month when you commit to these sizes. Not every resource can be reserved; the others keep their price.'),
+        el('table.receipt', el('tbody', el('tr', el('td', 'As it is, no commitment'), el('td', view.total)), view.reserved.map(r => el('tr', el('td', `For ${r.years}`), el('td', r.total))))));
     } else group('', '', () => true);
     if (!parts.length && words) parts.push(el('h2', 'Nothing found'), el('p', `No resource matches "${words}".`));
     $('cost').replaceChildren(...parts);
@@ -166,8 +171,9 @@
       parts.push(el(`p.verdict${plan.fits ? '' : '.serious'}`, plan.verdict));
       if (plan.code.length) {
         const copy = el('button.link', { onclick: () => { send('copy', { text: `${plan.code.map(l => l.text).join('\n')}\n` }); copy.textContent = 'Copied'; } }, 'Copy the code');
+        const apply = view.language === 'terraform' && plan.changes.length > 0 && el('button', { onclick: () => send('apply') }, 'Put the changes in my files');
         parts.push(el('h2', plan.fits ? `Your infrastructure for ${plan.budget}` : 'The cheapest infrastructure found'), el('p.note', 'Every resource that costs money, with only the lines that decide the price. Lines in colour are new.'),
-          el('pre', { id: 'code', tabindex: 0, 'aria-label': 'Suggested code' }, plan.code.map(l => el(`span${l.kind && `.${l.kind}`}`, l.text || '\n'))), copy);
+          el('pre', { id: 'code', tabindex: 0, 'aria-label': 'Suggested code' }, plan.code.map(l => el(`span${l.kind && `.${l.kind}`}`, l.text || '\n'))), apply && el('p', apply), apply && el('p.note', 'Shows the old and the new code. Save to keep the changes, or undo them.'), copy);
       }
       if (plan.changes.length) parts.push(el('h2', 'What changes'), el('table.receipt', el('tbody', el('tr', el('td', 'Now'), el('td', plan.now)),
         plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), keep(c, true)), el('td', `−${c.saving}`)))),
@@ -222,6 +228,7 @@
   $('theme').onclick = () => send('setting', { key: 'theme', value: document.documentElement.className === 'dark' ? 'light' : 'dark' });
   $('png').onclick = () => send('export', { kind: 'png' });
   $('svg').onclick = () => send('export', { kind: 'svg' });
+  $('since').onclick = () => { $('search').value = ''; pick(''); showTab('cost'); $('changes').scrollIntoView({ block: 'nearest' }); };
   $('side').onclick = () => {
     const hide = !$('ledger').hidden;
     $('ledger').hidden = hide;
@@ -262,6 +269,7 @@
     }
     $('total').replaceChildren(...(view.total ? [view.total, el('small', ` per month${view.plan ? `, budget ${view.plan.budget}` : ''}`)] : [data.pricing ? 'Fetching prices' : view.title]));
     $('summary').textContent = view.summary ?? '';
+    $('since').hidden = !view.since; $('since').textContent = view.since ? `${view.since.total} since your last commit` : '';
     $('warning').hidden = !view.warning; $('warning').textContent = view.warning ?? '';
     $('currency').replaceChildren(...data.currencies.map(c => el('option', { value: c.value, ...(c.value === data.currency && { selected: '' }) }, `${c.value} ${c.label}`)));
     $('vars').hidden = !view.varFiles.length;
@@ -274,6 +282,8 @@
     $('empty').textContent = view.problems.length ? 'Nothing to draw until the files above can be read.' : 'No Azure resources in this folder. Add an azurerm resource and save, and it shows up here.';
     drawLedger(); drawBudget(data.currency); drawProject(); mark();
     if (first || resized && !touched) fitAll();
+    if (data.pick) pick(data.pick);
+    if (data.tab) showTab(data.tab);
   });
   send('ready');
 })();
