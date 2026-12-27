@@ -18,11 +18,10 @@ interface CostLine {
     usage?: string;
     meter: string;
 }
-export interface ResourceCost {
+interface ResourceCost {
     address: string;
     status: Status;
     monthly: number;
-    count: number;
     region: string;
     lines: CostLine[];
     notes: string[];
@@ -33,7 +32,6 @@ export interface Estimate {
     currency: string;
     /** Date of the oldest price used. */
     asOf: string;
-    source: 'live' | 'bundled';
     monthly: number;
     resources: Map<string, ResourceCost>;
     /** Set when live prices were wanted but could not be fetched. */
@@ -42,9 +40,11 @@ export interface Estimate {
 /** Monthly quantities by resource address or type: { "azurerm_storage_account": { "storage_gb": 500 } } */
 export type Usage = Record<string, Record<string, number>>;
 
+export const homeRegion = (region: string): string => region.toLowerCase().replace(/[^a-z0-9]/g, '') || FALLBACK_REGION;
+
 /** `defaultRegion` is for code that leaves the region to the deployment, as most Bicep files do. */
 export async function estimate(project: Project, prices: PriceBookOptions, usage: Usage = {}, defaultRegion = ''): Promise<Estimate> {
-    const home = defaultRegion.toLowerCase().replace(/[^a-z0-9]/g, '') || FALLBACK_REGION;
+    const home = homeRegion(defaultRegion);
     try { return await run(project, new PriceBook(prices), usage, home); }
     catch (e) {
         if (!(e instanceof PricesUnavailable)) { throw e; }
@@ -63,13 +63,13 @@ async function run(project: Project, book: PriceBook, usage: Usage, home: string
     }
     book.save();
     return {
-        currency: book.currency, asOf: book.asOf || new Date().toISOString().slice(0, 10), source: book.live ? 'live' : 'bundled',
+        currency: book.currency, asOf: book.asOf || new Date().toISOString().slice(0, 10),
         monthly: costs.reduce((sum, c) => sum + c.monthly, 0), resources: new Map(costs.map(c => [c.address, c])),
     };
 }
 
-async function price(r: Resource, all: Map<string, Resource>, book: PriceBook, usage: Usage, home: string): Promise<ResourceCost> {
-    const out: ResourceCost = { address: r.address, status: 'free', monthly: 0, count: r.instances.length, region: '', lines: [], notes: [] };
+export async function price(r: Resource, all: Map<string, Resource>, book: PriceBook, usage: Usage, home: string): Promise<ResourceCost> {
+    const out: ResourceCost = { address: r.address, status: 'free', monthly: 0, region: '', lines: [], notes: [] };
     const notes = new Set<string>();
     if (r.countUnknown) { notes.add('How many of these there are is not known yet: priced as one'); }
     const set = { ...usage[r.type], ...usage[r.address] };

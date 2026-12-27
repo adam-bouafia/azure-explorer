@@ -90,8 +90,19 @@ h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
 .receipt td { padding: 5px 0; border-top: 1px dashed var(--line); vertical-align: top; }
 .receipt td:last-child { padding-left: 12px; font: 600 14px/1.4 var(--map); text-align: right; white-space: nowrap; }
 .receipt small, .note { display: block; color: var(--soft); font-size: 12px; }
+.note.minor, .receipt small.minor { color: var(--warn); }
 .receipt tfoot td { border-top-style: solid; }
 .receipt input { width: 92px; margin-right: 6px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+#budget { padding: 14px 16px 24px; }
+#budget h2, #budget h2 + p, #budget .plain { margin-left: 0; padding-left: 0; }
+#amount { width: 110px; margin: 0 4px; padding: 3px 8px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+.verdict { font-weight: 600; }
+#code { max-height: 60vh; margin: 8px 0 6px; padding: 8px 0; overflow: auto; border: 1px solid var(--line); border-radius: 3px; background: var(--vscode-editor-background); font: 12px/1.5 ui-monospace, monospace; }
+#code span { display: block; width: max-content; min-width: 100%; padding: 0 10px; box-sizing: border-box; }
+#code .note { color: var(--soft); font-size: inherit; }
+#code .new { background: rgba(80, 160, 80, .2); }
+.receipt s { opacity: .75; }
+.receipt b { color: var(--vscode-foreground); font-weight: 600; overflow-wrap: anywhere; }
 .link { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .link:hover { text-decoration: underline; }
 .finding { padding: 8px 16px; border-bottom: 1px solid var(--line); }

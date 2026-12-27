@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { Project } from './terraform';
 import { findRoots, folderOf, isAzureFile, load, rootOf, valueFiles } from './project';
 import { Estimate, Usage, estimate } from './pricing/estimate';
+import { Budget, Plan, fit } from './pricing/budget';
 import { Finding, SEVERITIES, Severity, findings } from './security';
 import { buildGraph } from './graph';
 import { layout } from './layout';
@@ -99,7 +100,7 @@ function projectOf(file: string): string | undefined {
     return rootOf(file, findRoots(workspace ?? folder)) ?? (/\.(bicep|jsonc?)$/.test(file) ? file : folder);
 }
 
-interface Model { project: Project; findings: Finding[]; estimate?: Estimate }
+interface Model { project: Project; findings: Finding[]; estimate?: Estimate; plan?: Plan }
 
 class Explorer {
     private panel?: vscode.WebviewPanel;
@@ -138,7 +139,7 @@ class Explorer {
         this.model = { project, findings: findings(project), estimate: undefined };
         // The map is there at once; prices follow when they arrive.
         this.draw(settings().get('cost.showEstimates', true));
-        const model = await this.priced(this.model);
+        const model = await this.priced(this.model, dir);
         if (turn !== this.turn) { return; }
         this.model = model;
         this.draw(false);
@@ -167,7 +168,7 @@ class Explorer {
     async export(kind: 'png' | 'svg') {
         const dir = this.panel && this.dir ? this.dir : await pickRoot();
         if (!dir) { return; }
-        const model = this.dir === dir && this.model?.estimate ? this.model : await this.load(dir);
+        const model = await this.load(dir);
         const suggested = settings().get('outputFileName', 'architecture.png').replace(/\.\w+$/, '') + `.${kind}`;
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(folderOf(dir), suggested)), filters: { [kind.toUpperCase()]: [kind] } });
         if (!target) { return; }
@@ -177,20 +178,21 @@ class Explorer {
     }
 
     private async load(dir: string): Promise<Model> {
+        if (this.dir === dir && this.model?.estimate) { return this.model; } // the panel has just worked it out
         const project = load(dir, this.varFile(dir));
-        return this.priced({ project, findings: findings(project) });
+        return this.priced({ project, findings: findings(project) }, dir);
     }
 
-    private async priced(model: Model): Promise<Model> {
+    private async priced(model: Model, dir: string): Promise<Model> {
         const s = settings();
         if (!s.get('cost.showEstimates', true)) { return model; }
-        const data = this.context.extensionPath;
-        return {
-            ...model, estimate: await estimate(model.project, {
-                snapshotFile: path.join(data, 'data', 'prices.json.gz'), cacheDir: this.context.globalStorageUri.fsPath,
-                live: s.get('cost.livePrices', true), currency: s.get('cost.currency', 'USD')
-            }, s.get<Usage>('cost.usage', {}), s.get('cost.region', ''))
-        };
+        const snapshotFile = path.join(this.context.extensionPath, 'data', 'prices.json.gz'), usage = s.get<Usage>('cost.usage', {}), region = s.get('cost.region', '');
+        const priced = await estimate(model.project, {
+            snapshotFile, cacheDir: this.context.globalStorageUri.fsPath,
+            live: s.get('cost.livePrices', true), currency: s.get('cost.currency', 'USD')
+        }, usage, region);
+        const budget = this.budget(dir);
+        return { ...model, estimate: priced, plan: budget?.amount ? await fit(model.project, priced, budget, snapshotFile, usage, region) : undefined };
     }
 
     private drawing(model: Model, title?: string) {
@@ -217,7 +219,7 @@ class Explorer {
         const root = this.dir!;
         const files = valueFiles(root);
         const tags = settings().get('compliance.showTagBadges', true) ? settings().get<string[]>('compliance.requiredTags', []) : [];
-        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' });
+        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' }, this.model.plan, this.budget(root)?.keep);
         void this.panel.webview.postMessage({ type: 'show', svg, dark, pricing, view, currency: settings().get('cost.currency', 'USD'), currencies: options('cost.currency', this.context) });
         this.drawSettings();
     }
@@ -225,6 +227,17 @@ class Explorer {
     private varFile(dir: string): string | undefined {
         const file = this.context.workspaceState.get<Record<string, string>>('varFiles', {})[dir];
         return file && fs.existsSync(path.join(folderOf(dir), file)) ? file : undefined;
+    }
+
+    /** Kept on this computer: settings can be synced to an account or committed with the code. Each value file has its own budget. */
+    private budget(dir: string): Budget | undefined {
+        return this.context.workspaceState.get<Record<string, Budget>>('budgets', {})[`${dir}|${this.varFile(dir) ?? ''}`];
+    }
+
+    private async setBudget(dir: string, change: Partial<Budget>) {
+        const all = this.context.workspaceState.get<Record<string, Budget>>('budgets', {}), now = this.budget(dir) ?? { amount: 0, currency: settings().get('cost.currency', 'USD'), keep: [] };
+        await this.context.workspaceState.update('budgets', { ...all, [`${dir}|${this.varFile(dir) ?? ''}`]: { ...now, ...change } });
+        await this.refresh();
     }
 
     private createPanel() {
@@ -241,6 +254,7 @@ class Explorer {
 
     private async received(m: any) {
         if (m.type === 'setting') { return change(String(m.key), m.value, this.context); }
+        if (m.type === 'copy') { return vscode.env.clipboard.writeText(String(m.text)); }
         if (m.type === 'export') { return this.export(m.kind === 'svg' ? 'svg' : 'png'); }
         const dir = this.dir;
         if (!dir) { return; }
@@ -256,6 +270,12 @@ class Explorer {
             const amount = Number(m.amount), usage = settings().get<Usage>('cost.usage', {});
             if (!Number.isFinite(amount) || amount < 0) { return; }
             await settings().update('cost.usage', { ...usage, [m.id]: { ...usage[m.id], [m.name]: amount } }, vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+        } else if (m.type === 'budget') {
+            const amount = Number(m.amount);
+            if (Number.isFinite(amount) && amount >= 0) { await this.setBudget(dir, { amount, currency: settings().get('cost.currency', 'USD') }); }
+        } else if (m.type === 'keep') {
+            const id = String(m.id), others = (this.budget(dir)?.keep ?? []).filter(k => k !== id);
+            await this.setBudget(dir, { keep: m.on ? [...others, id] : others });
         } else if (m.type === 'varFile') {
             const all = this.context.workspaceState.get<Record<string, string>>('varFiles', {});
             await this.context.workspaceState.update('varFiles', { ...all, [dir]: String(m.file) });
@@ -274,7 +294,7 @@ class Explorer {
         view.webview.onDidReceiveMessage(async m => {
             try {
                 if (m.type === 'ready') { this.drawSettings(); }
-                else if (m.type === 'open') { const dir = this.roots().find(r => r === m.dir); if (dir) { await this.open(dir); } }
+                else if (m.type === 'open') { const dir = allRoots().find(r => r === m.dir); if (dir) { await this.open(dir); } }
                 else { await this.received(m); }
             } catch (e: any) { vscode.window.showErrorMessage(`Azure Explorer: ${e.message}`); }
         });
@@ -299,11 +319,10 @@ class Explorer {
         this.status.tooltip = tooltip;
         if (settings().get('icons.statusBar', true)) { this.status.show(); } else { this.status.hide(); }
         if (this.sidebar?.visible) {
-            void this.sidebar.webview.postMessage({ type: 'show', dir: this.dir, projects: this.roots().map(dir => ({ dir, label: label(dir) })), ...state });
+            void this.sidebar.webview.postMessage({ type: 'show', dir: this.dir, projects: allRoots().map(dir => ({ dir, label: label(dir) })), ...state });
         }
     }
 
-    private roots(): string[] { return allRoots(); }
 }
 
 export function page(name: string, csp: string, uri: (...file: string[]) => string): string {

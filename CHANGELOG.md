@@ -2,6 +2,20 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.5.0] - 2026-12-27
+
+### Added
+- A budget per month: the panel writes the infrastructure that fits in it as Terraform, with what each
+  change saves and what you give up for it. Worked out on your computer, without any request
+
+### Fixed
+- SQL databases and elastic pools sold by DTU: space above what the size includes is now counted. An S3
+  with 1 TB in West Europe showed $147 a month and costs $318
+- Zone redundancy of SQL managed instances and of Cosmos DB is now counted
+- A container app or a data disk whose size has no value yet is listed as not priced, instead of being
+  counted at a small default size without saying so
+- Saving a file works out the prices and the budget once instead of twice
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

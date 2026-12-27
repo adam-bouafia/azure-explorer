@@ -26,7 +26,7 @@
 
 **249** Terraform examples from HashiCorp and **1,617** Bicep and ARM files from Microsoft read
 without an error · **17,004** prices built in for offline use · **21** currencies · the example above
-priced and drawn in about **40 ms** offline · **174** tests. How prices are checked: [Prices](#prices).
+priced and drawn in about **40 ms** offline · **226** tests. How prices are checked: [Prices](#prices).
 
 ---
 
@@ -72,6 +72,8 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
 - **Prices**: every resource shows its price per month and its share of the total. Click it to see
   each line, for example `3 × €0.2097 per hour × 730 hours`.
 - **Currency**: 21 currencies, in the panel and in the side view, at Microsoft's own rate.
+- **Budget**: fill in what you want to spend per month and get the infrastructure that fits in
+  it, written as Terraform, with what each change saves and costs you. See [Budget](#budget).
 - **Things billed by use**: storage, logs and requests are listed apart and stay out of the total
   until you fill in an amount per month.
 - **Findings**: databases and SSH open to the internet, passwords in the code, public storage, old
@@ -123,10 +125,42 @@ not in the code. Set it under "Prices"; until then it is priced as East US, with
 The built-in list has East US and West Europe. Other regions need the live prices; offline they are
 priced as East US, with a note.
 
+## Budget
+
+<p align="center">
+  <img src="docs/images/budget.png" width="380" alt="A budget of 50 euro: the Terraform for a small API that costs 41 euro in place of 417">
+</p>
+
+Open the **Budget** tab and fill in an amount per month. You get your infrastructure
+for that budget as Terraform: every resource that costs money, with only the lines that decide its
+price, the new values in colour and the old ones behind them. **Copy the code** takes it along. Below it
+is what each change saves and what it costs you in return. It works in two steps:
+
+1. **Sizes only.** Of all combinations that fit, the one that cuts the least capacity, and never below a
+   quarter of what you wrote. Sizes with the same capacity for less money come along.
+2. **Giving something up.** Only when sizes do not reach the budget: smaller still, burstable or Basic
+   tiers, fewer copies, no standby server. Each of these says in colour what you lose.
+
+If nothing fits, it shows the cheapest setup it found and what still costs the most.
+
+- **What it can change**: virtual machines, scale sets, Kubernetes, App Service plans, container apps and
+  instances, PostgreSQL, MySQL, SQL databases and managed instances, Redis, Cosmos DB, Service Bus, Event
+  Hubs, container registries, Application Gateway and the type of Premium disks. SQL databases can
+  move from vCores to DTUs, by Microsoft's rule that 100 DTUs are about one vCore.
+- **What it never cuts**: firewalls, the web application firewall and the space for your data.
+- **Keep as it is** leaves a resource alone, and the rest is worked out again.
+- **Bicep and ARM** get the same plan as a list of changes, without code.
+- **It only suggests.** Your files are not edited. The code does not say how busy a resource is, so look
+  at its CPU and memory use before you make it smaller.
+- **It stays on your computer.** The plan uses the built-in price list and makes no requests. The budget
+  is kept in the local storage of VS Code, not in the settings, so it is not synced and not committed.
+  Each `.tfvars` or parameter file has its own.
+
 ## Privacy
 
 - Your code stays on your computer. The only requests go to `prices.azure.com`, and hold a service
   name, a region and sometimes a machine size.
+- The budget and the plan made for it are never part of a request.
 - Turn off "Use today's prices" and there are no requests at all.
 - Secret values never reach the panel or the pictures. Finding a password in the code shows where it
   is, not what it is.
@@ -169,7 +203,7 @@ Press F5 in VS Code to try your changes in a second window.
 | `src/hcl.ts`, `src/terraform.ts` | Read the code and work out its values |
 | `src/bicep.ts`, `src/armjson.ts`, `src/deployment.ts` | The same for Bicep and ARM |
 | `src/armtypes.ts` | Which Bicep and ARM types match which Terraform types |
-| `src/pricing/` | Price rules, the price list, the sums |
+| `src/pricing/` | Price rules, the price list, the sums, the budget |
 | `src/security.ts` | Findings and tags |
 | `src/graph.ts`, `src/layout.ts`, `src/render.ts` | What is on the map, where, and how it is drawn |
 | `src/extension.ts`, `media/` | VS Code, the panel and the side view |

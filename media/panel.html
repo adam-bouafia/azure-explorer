@@ -36,10 +36,15 @@
   <div id="tabs" role="tablist">
     <button role="tab" id="tab-cost" aria-controls="cost" aria-selected="true">Costs</button>
     <button role="tab" id="tab-findings" aria-controls="findings" aria-selected="false" tabindex="-1">Findings</button>
+    <button role="tab" id="tab-budget" aria-controls="budget" aria-selected="false" tabindex="-1">Budget</button>
     <button role="tab" id="tab-project" aria-controls="project" aria-selected="false" tabindex="-1">Project</button>
   </div>
   <section id="cost" role="tabpanel" aria-labelledby="tab-cost"></section>
   <section id="findings" role="tabpanel" aria-labelledby="tab-findings" hidden></section>
+  <section id="budget" role="tabpanel" aria-labelledby="tab-budget" hidden>
+    <label>Budget per month <input id="amount" type="number" min="0" step="any" placeholder="none"> <span id="unit"></span></label>
+    <div id="plan" aria-live="polite"></div>
+  </section>
   <section id="project" role="tabpanel" aria-labelledby="tab-project" hidden></section>
 </aside>
 <script nonce="{{nonce}}" src="{{file:panel.js}}"></script>

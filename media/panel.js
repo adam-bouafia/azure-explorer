@@ -155,6 +155,36 @@
       ...(all.length || untagged.length ? [] : [el('h2', 'No findings'), el('p', 'The checks found nothing in this code. They read the code only, not what runs in Azure.')]));
     $('tab-findings').textContent = `Findings (${all.length})`;
   }
+  function drawBudget(currency) {
+    const { plan, kept } = view, parts = [];
+    $('unit').textContent = currency;
+    if (!$('amount').dataset.typing) $('amount').value = plan?.amount ?? '';
+    const keep = (r, on) => el('button.link', { 'aria-label': `${on ? 'Keep' : 'Allow changes to'} ${r.name}`, onclick: () => send('keep', { id: r.id, on }) }, on ? 'Keep as it is' : 'Allow changes');
+    if (view.total === undefined) parts.push(el('p', 'Prices are switched off or still on their way.'));
+    else if (!plan) parts.push(el('p', 'Fill in what you want to spend. You get a setup that fits in it, with what each change saves and what you give up.'));
+    else {
+      parts.push(el(`p.verdict${plan.fits ? '' : '.serious'}`, plan.verdict));
+      if (plan.code.length) {
+        const copy = el('button.link', { onclick: () => { send('copy', { text: `${plan.code.map(l => l.text).join('\n')}\n` }); copy.textContent = 'Copied'; } }, 'Copy the code');
+        parts.push(el('h2', plan.fits ? `Your infrastructure for ${plan.budget}` : 'The cheapest infrastructure found'), el('p.note', 'Every resource that costs money, with only the lines that decide the price. Lines in colour are new.'),
+          el('pre', { id: 'code', tabindex: 0, 'aria-label': 'Suggested code' }, plan.code.map(l => el(`span${l.kind && `.${l.kind}`}`, l.text || '\n'))), copy);
+      }
+      if (plan.changes.length) parts.push(el('h2', 'What changes'), el('table.receipt', el('tbody', el('tr', el('td', 'Now'), el('td', plan.now)),
+        plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), keep(c, true)), el('td', `−${c.saving}`)))),
+        el('tfoot', el('tr', el('td', 'With these changes'), el('td', plan.after)), el('tr', el('td', 'Budget'), el('td', plan.budget)))));
+      if (plan.left.length) parts.push(el('h2', 'What costs the most after that'), el('p.note', 'For less than this, one of these has to go or be replaced by another service.'),
+        el('table.receipt', el('tbody', plan.left.map(r => el('tr', el('td', codeLink(resource(r.id), r.name)), el('td', r.amount))))));
+      const risky = plan.changes.some(c => c.risks.length);
+      parts.push(risky && el('p.note', 'Smaller sizes alone do not reach this budget, so some changes also give something up. They say what, in colour.'),
+        el('p.note', 'The code does not say how busy a resource is. Look at its CPU and memory use in Azure before you make it smaller.'),
+        el('p.note', risky ? 'Firewalls and the space for your data are never cut.' : 'Only sizes change. The number of copies, high availability and firewalls stay as you wrote them, and the space for your data never gets smaller.'),
+        plan.notCounted > 0 && el('p.note.minor', `${plan.notCounted === 1 ? 'One resource is' : `${plan.notCounted} resources are`} billed by use or without a price, and not fully in these amounts. See Costs.`),
+        plan.approximate && el('p.note.minor', 'The built-in price list does not have your region. Savings follow East US, and a size may not be sold in your region.'),
+        el('p.note', `Worked out on this computer with the price list of ${plan.asOf}. Your budget is not sent anywhere.`));
+    }
+    if (kept.length) parts.push(el('h2', 'Kept as they are'), el('ul.plain', kept.map(r => el('li', `${r.name} `, keep(r, false)))));
+    $('plan').replaceChildren(...parts.filter(Boolean));
+  }
   function drawProject() {
     const parts = [];
     const list = (title, text, items) => { if (items.length) parts.push(el('h2', title), text ? el('p', text) : '', el('ul.plain', items.map(i => el('li', i)))); };
@@ -168,7 +198,7 @@
 
   // Tabs
 
-  const tabs = ['cost', 'findings', 'project'];
+  const tabs = ['cost', 'findings', 'budget', 'project'];
   function showTab(name) {
     for (const t of tabs) {
       $(t).hidden = t !== name;
@@ -180,7 +210,7 @@
     $(`tab-${t}`).addEventListener('click', () => showTab(t));
     $(`tab-${t}`).addEventListener('keydown', e => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (step) { const next = tabs[(i + step + 3) % 3]; showTab(next); $(`tab-${next}`).focus(); }
+      if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; showTab(next); $(`tab-${next}`).focus(); }
     });
   });
 
@@ -199,6 +229,8 @@
     $('side').setAttribute('aria-expanded', !hide);
   };
   $('currency').onchange = e => send('setting', { key: 'cost.currency', value: e.target.value });
+  $('amount').oninput = e => { e.target.dataset.typing = 1; };
+  $('amount').onchange = e => { delete e.target.dataset.typing; send('budget', { amount: e.target.value || 0 }); };
   $('varfile').onchange = e => send('varFile', { file: e.target.value });
   addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('search').value = ''; pick(''); return; }
@@ -228,7 +260,7 @@
       n.setAttribute('tabindex', 0); n.setAttribute('role', 'button');
       n.setAttribute('aria-label', r ? [r.name, r.type, r.amount && `${r.amount} per month`].filter(Boolean).join(', ') : n.dataset.id);
     }
-    $('total').replaceChildren(...(view.total ? [view.total, el('small', ' per month')] : [data.pricing ? 'Fetching prices' : view.title]));
+    $('total').replaceChildren(...(view.total ? [view.total, el('small', ` per month${view.plan ? `, budget ${view.plan.budget}` : ''}`)] : [data.pricing ? 'Fetching prices' : view.title]));
     $('summary').textContent = view.summary ?? '';
     $('warning').hidden = !view.warning; $('warning').textContent = view.warning ?? '';
     $('currency').replaceChildren(...data.currencies.map(c => el('option', { value: c.value, ...(c.value === data.currency && { selected: '' }) }, `${c.value} ${c.label}`)));
@@ -240,7 +272,7 @@
     const nothing = !document.querySelector('.node, .group');
     $('empty').hidden = !nothing;
     $('empty').textContent = view.problems.length ? 'Nothing to draw until the files above can be read.' : 'No Azure resources in this folder. Add an azurerm resource and save, and it shows up here.';
-    drawLedger(); drawProject(); mark();
+    drawLedger(); drawBudget(data.currency); drawProject(); mark();
     if (first || resized && !touched) fitAll();
   });
   send('ready');

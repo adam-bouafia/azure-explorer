@@ -11,7 +11,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 
 interface PriceQuery { service: string; region: string; product?: string; armSku?: string }
-export interface PriceRow { product: string; sku: string; meter: string; armSku: string; unit: string; price: number; from: number }
+export interface PriceRow { product: string; sku: string; meter: string; unit: string; price: number; from: number }
 
 /** Thrown when live prices are needed and the API cannot be reached. */
 export class PricesUnavailable extends Error {}
@@ -114,7 +114,7 @@ export class PriceBook {
         while (url) {
             const page = await this.get(url);
             for (const r of page.Items ?? []) {
-                rows.push({ product: r.productName, sku: r.skuName, meter: r.meterName, armSku: r.armSkuName, unit: r.unitOfMeasure, price: r.retailPrice, from: r.tierMinimumUnits });
+                rows.push({ product: r.productName, sku: r.skuName, meter: r.meterName, unit: r.unitOfMeasure, price: r.retailPrice, from: r.tierMinimumUnits });
             }
             url = typeof page.NextPageLink === 'string' && page.NextPageLink.startsWith('https://prices.azure.com') ? page.NextPageLink : undefined;
         }
@@ -142,6 +142,9 @@ export class PriceBook {
         return this.snapshot ??= JSON.parse(zlib.gunzipSync(fs.readFileSync(this.o.snapshotFile)).toString('utf8'));
     }
 
+    /** The day of the bundled prices. */
+    get date(): string { return this.bundle().date; }
+
     /** True when the bundled prices know this region. */
     bundled(region: string): boolean { return this.bundle().regions.includes(region); }
 
@@ -156,7 +159,7 @@ export class PriceBook {
         }
         return (this.index.get(`${q.service}|${q.region}`) ?? [])
             .filter(r => (!q.product || r[2] === q.product) && (!q.armSku || r[5].toLowerCase() === q.armSku.toLowerCase()))
-            .map(([, , product, sku, meter, armSku, unit, price, from]) => ({ product, sku, meter, armSku, unit, price, from }));
+            .map(([, , product, sku, meter, , unit, price, from]) => ({ product, sku, meter, unit, price, from }));
     }
 
     /** The API compares SKU names case-sensitively, Terraform does not. */
