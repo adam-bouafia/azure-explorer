@@ -26,20 +26,22 @@
 
 **249** Terraform examples from HashiCorp and **1,617** Bicep and ARM files from Microsoft read
 without an error · **17,004** prices built in for offline use · **21** currencies · the example above
-priced and drawn in about **40 ms** offline · **226** tests. How prices are checked: [Prices](#prices).
+priced and drawn in about **40 ms** offline. How prices are checked: [Prices](#prices).
 
 ---
 
 ## Install
 
-Search for **Azure Explorer: Map and Cost** in the Extensions view, or run:
+Download the `.vsix` file from the
+[releases page](https://github.com/adam-bouafia/azure-explorer/releases/latest), then run this in the folder
+where you saved it:
 
 ```bash
-code --install-extension adam-bouafia.azure-explorer
+code --install-extension azure-explorer-0.8.0.vsix
 ```
 
-The `.vsix` file of every version is on the
-[releases page](https://github.com/adam-bouafia/azure-explorer/releases).
+Or pick "Install from VSIX..." in the menu of the Extensions view. The extension is not on the VS Code
+Marketplace at the moment.
 
 Then open a folder with Terraform, Bicep or ARM files and use one of these:
 
@@ -223,11 +225,11 @@ settings. One is easier to write by hand, amounts per month for things billed by
 
 Use an address for one resource (in Bicep its symbolic name, with the module in front: `app.cache`), or a type for all of that type.
 
-## Build and test
+## Build
 
 ```bash
 npm ci
-npm test            # compiles, then runs the tests
+npm run compile     # compiles the TypeScript
 npm run prices      # renews the built-in price list
 npm run package     # makes the .vsix file
 ```
@@ -245,11 +247,11 @@ Press F5 in VS Code to try your changes in a second window.
 | `src/graph.ts`, `src/layout.ts`, `src/render.ts` | What is on the map, where, and how it is drawn |
 | `src/extension.ts`, `media/` | VS Code, the panel and the side view |
 
-To add a price, add a rule to `src/pricing/rules.ts` and a case to `test/cost.test.js`.
+To add a price, add a rule to `src/pricing/rules.ts`.
 
-GitHub runs the tests on Linux and Windows for every change, and on macOS once a week. To release, set the version in
+To release, set the version in
 `package.json`, describe it in `CHANGELOG.md` and push a tag with the same number, such as `v0.2.0`:
-the tests run again, then the Marketplace and the releases page get the new version.
+the package is built, then the Marketplace and the releases page get the new version.
 
 ## Support Azure Explorer
 

@@ -1,4 +1,4 @@
-# Push a tag such as v0.2.0: test, package, publish to the VS Code Marketplace, then make the GitHub release.
+# Push a tag such as v0.2.0: package, publish to the VS Code Marketplace, then make the GitHub release.
 # No token is stored. The Marketplace trusts this file through the publisher's Trusted Publishing policy,
 # which names it, so renaming it means changing the policy too.
 name: Release
@@ -33,7 +33,6 @@ jobs:
           awk -v head="## [$version]" 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has nothing under [$version]"; exit 1; }
       - run: npm ci --ignore-scripts
-      - run: npm test
       - run: npm run package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

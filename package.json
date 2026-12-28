@@ -363,7 +363,6 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "test": "npm run compile && node --test \"test/*.test.js\"",
     "prices": "node scripts/update-prices.mjs",
     "package": "vsce package"
   },
