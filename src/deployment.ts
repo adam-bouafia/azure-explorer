@@ -2,10 +2,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { Lazy, Scope, Unknown, cidr, entries, evaluate, isKnown, textOf } from './hcl';
+import { readCode } from './source';
+import { Expr, Lazy, Place, Scope, Unknown, cidr, entries, evaluate, isKnown, parseValue, textOf } from './hcl';
 import { Attrs, LazyMap, Project, Resource } from './terraform';
 import { INLINE, describe } from './armtypes';
-import { Declared, ModuleDeclaration, ResourceDeclaration, Template } from './template';
+import { Declared, ModuleDeclaration, ResourceDeclaration, Template, itemOf } from './template';
 import { parseBicep } from './bicep';
 import { parseArm, parseArmParams } from './armjson';
 
@@ -17,6 +18,8 @@ class Later extends Unknown { constructor(source: string, readonly id: string) {
 interface Group { name: any; location: any }
 interface Item { key: number; id: string; name: any; body: () => any; value: Lazy }
 interface Items { list: Item[]; unknown: boolean }
+/** The values a template gets from outside, and where they are written. */
+type Given = ((name: string) => any) & { place?: (name: string) => Place | undefined };
 interface Child { items: Map<number, Deployment>; unknown: boolean }
 
 const plain = (v: any): v is Record<string, any> => isKnown(v) && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Lazy);
@@ -74,6 +77,7 @@ class Registry {
     readonly addresses = new Map<string, string>();
     readonly resources = new Map<string, { resource: Resource; bodies: { body: any; id: string }[] }>();
     readonly items = new Map<string, Item>();
+    readonly refused: string[] = [];
 
     /** The resource with this id, or the nearest one above it. */
     find(id: string, above = false): string | undefined {
@@ -109,6 +113,13 @@ class Registry {
 
 // ---------- One template with its values ----------
 
+/** Is this value refused by @allowed, @minValue or @maxValue? */
+const breaks = (rule: Expr, v: any, scope: Scope): boolean => {
+    if (rule.t !== 'call' || !isKnown(v) || typeof v === 'object') { return false; }
+    const limit = rule.args[0] && evaluate(rule.args[0], scope);
+    return rule.fn === 'fn:allowed' ? Array.isArray(limit) && !limit.includes(v) : rule.fn === 'fn:minvalue' ? v < limit : rule.fn === 'fn:maxvalue' && v > limit;
+};
+
 class Deployment {
     private readonly params: LazyMap;
     private readonly vars: LazyMap;
@@ -119,16 +130,19 @@ class Deployment {
     private readonly dir: string;
 
     constructor(
-        private readonly template: Template, given: (name: string) => any, private readonly group: Group, private readonly prefix: string,
+        private readonly template: Template, private readonly given: Given, private readonly group: Group, private readonly prefix: string,
         private readonly project: Project, private readonly registry: Registry, private readonly depth: number, private readonly around?: Deployment
     ) {
         this.dir = path.dirname(template.file);
         const find = <T>(m: Map<string, T>, name: string) => m.get(name) ?? [...m].find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
         this.params = new LazyMap(name => {
-            const p = find(template.params, name), value = given(name);
-            if (value !== undefined && value !== null) { return value; }
+            const p = find(template.params, name), value = given(name), set = value !== undefined && value !== null;
+            if (set || p?.fallback) {
+                const v = set ? value : evaluate(p!.fallback!, this.scope);
+                if (p?.rules?.some(rule => breaks(rule, v, this.scope))) { registry.refused.push(prefix + name); }
+                return v;
+            }
             if (!p) { return undefined; }
-            if (p.fallback) { return evaluate(p.fallback, this.scope); }
             // Bicep refuses to compile a module call without a required value, so what is missing there may be null.
             if (p.nullable || value === null || depth) { return null; }
             if (!depth && !project.unsetVariables.includes(name)) { project.unsetVariables.push(name); }
@@ -159,6 +173,12 @@ class Deployment {
         const module = template.modules.find(m => m.symbol && m.symbol === name);
         return module && this.moduleValue(module);
     };
+
+    readonly look = (name: string): Place | undefined => {
+        const { params, vars } = this.template, p = params.get(name), value = p && this.given(name), e = p ? p.fallback : vars.get(name);
+        return value !== undefined && value !== null ? this.given.place?.(name) : e && this.placed(e);
+    };
+    private placed(e: Expr): Place { return { e, file: this.template.file, scope: this.scope, look: this.look }; }
 
     private many(loop: any, list: () => [number, any][]): any {
         const all = list();
@@ -304,7 +324,8 @@ class Deployment {
         child.unknown = unknown;
         for (const { key, scope } of list) {
             const params = new LazyMap(() => this.field(m, 'params', scope));
-            const given = (k: string) => { const p = params.get(''); if (!plain(p)) { return undefined; } const hit = k in p ? k : Object.keys(p).find(x => x.toLowerCase() === k.toLowerCase()); return hit === undefined ? undefined : p[hit]; };
+            const given: Given = (k: string) => { const p = params.get(''); if (!plain(p)) { return undefined; } const hit = k in p ? k : Object.keys(p).find(x => x.toLowerCase() === k.toLowerCase()); return hit === undefined ? undefined : p[hit]; };
+            given.place = k => { const e = itemOf(itemOf(m.body, 'params'), k); return e && { ...this.placed(e), scope }; };
             child.items.set(key, m.outer ? new Outer(template, this, scope, this.groupFor(m, scope), `${this.prefix}${name}.`, this.project, this.registry, this.depth + 1)
                 : new Deployment(template, given, this.groupFor(m, scope), `${this.prefix}${name}.`, this.project, this.registry, this.depth + 1, this));
         }
@@ -327,20 +348,20 @@ class Deployment {
         for (const d of this.template.resources) {
             if (d.existing) { this.items(d); continue; }
             const { list, unknown: open } = this.items(d);
-            for (const item of list) { this.add(d.type, item.id, item.key < 0 ? undefined : item.body(), d.symbol || `${d.type.split('/').pop()}/${textOf(item.name)}`, d.line, unknown || open, d.head); }
+            for (const item of list) { this.add(d.type, item.id, item.key < 0 ? undefined : item.body(), d.symbol || `${d.type.split('/').pop()}/${textOf(item.name)}`, d.line, unknown || open, d.head, this.placed(d.body)); }
         }
         for (const m of this.template.modules) { const c = this.child(m); c.items.forEach(d => d.collect(unknown || c.unknown)); }
     }
 
     /** `body` is undefined for a resource whose condition is false. */
-    private add(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, head?: string): void {
+    private add(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, head?: string, code?: Place): void {
         const address = this.prefix + symbol.replace(/::/g, '.');
         const { registry, project } = this;
         registry.addresses.set(id.toLowerCase(), address);
         const what = describe(type, body ?? {});
         let entry = registry.resources.get(address);
         if (!entry) {
-            const resource: Resource = { address, type: what.type, name: symbol.replace(/\/.*\{.*$/, ''), file: path.relative(project.dir, this.template.file), line, instances: [], countUnknown, refs: [] };
+            const resource: Resource = { address, type: what.type, name: symbol.replace(/\/.*\{.*$/, ''), file: path.relative(project.dir, this.template.file), line, instances: [], countUnknown, refs: [], code: head ? code : undefined };
             registry.resources.set(address, entry = { resource, bodies: [] });
             project.resources.push(resource);
         }
@@ -352,10 +373,10 @@ class Deployment {
         if (attrs.location === undefined && isKnown(location) && inGroup && !type.slice(type.indexOf('/') + 1).includes('/')) { attrs.location = location; }
         entry.resource.instances.push({ key: entry.resource.instances.length, attrs, notes: what.notes, arm: head ? { type, head, body } : undefined });
         entry.bodies.push({ body, id });
-        this.inline(type, id, body, symbol, line, countUnknown, !!head);
+        this.inline(type, id, body, symbol, line, countUnknown, head ? code : undefined);
     }
 
-    private inline(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, bicep: boolean): void {
+    private inline(type: string, id: string, body: any, symbol: string, line: number, countUnknown: boolean, code?: Place): void {
         for (const [key, childType] of INLINE[type.toLowerCase()] ?? []) {
             const parts = plain(body.properties) ? body.properties[key] : undefined;
             if (!Array.isArray(parts)) { continue; }
@@ -365,7 +386,7 @@ class Deployment {
                 const name = textOf(part.name ?? key), child = `${id}/${childType}/${name}`;
                 if (this.registry.items.has(child.toLowerCase())) { continue; }
                 this.add(`${type}/${childType}`, child, childType === 'agentPools' ? { name: part.name, properties: part } : part, `${symbol}.${name}`, line, countUnknown,
-                    bicep && childType === 'agentPools' ? `{ // ${name}, in ${key} of ${symbol.split('::').pop()}` : undefined);
+                    code && childType === 'agentPools' ? `{ // ${name}, in ${key} of ${symbol.split('::').pop()}` : undefined, code);
             }
             if (childType !== 'agentPools') { body.properties = { ...body.properties, [key]: undefined }; }
         }
@@ -418,7 +439,7 @@ function moduleFile(dir: string, source: string): string | undefined {
 
 function readTemplate(file: string, project: Project): Template | undefined {
     try {
-        const src = fs.readFileSync(file, 'utf8');
+        const src = readCode(file);
         return file.endsWith('.bicep') ? parseBicep(src, file) : parseArm(src, file);
     } catch (e: any) {
         const name = path.relative(project.dir, file);
@@ -428,13 +449,17 @@ function readTemplate(file: string, project: Project): Template | undefined {
 }
 
 /** Values from a .bicepparam or a parameter file in JSON. */
-function parameters(file: string, project: Project): (name: string) => any {
+function parameters(file: string, project: Project, registry: Registry): Given {
     try {
-        const src = fs.readFileSync(file, 'utf8');
-        if (!file.endsWith('.bicepparam')) { const values = new Map(parseArmParams(src)); return name => values.get(name); }
+        const src = readCode(file);
+        if (!file.endsWith('.bicepparam')) {
+            const values = new Map(parseArmParams(src)), nothing = () => undefined;
+            const place = (name: string) => { const e = itemOf(itemOf(itemOf(parseValue(src), 'parameters'), name), 'value'); return e && { e, file, scope: nothing, look: nothing }; };
+            return Object.assign((name: string) => values.get(name), { place });
+        }
         const template = parseBicep(src, file);
-        const own = new Deployment(template, () => undefined, { name: undefined, location: undefined }, '', { ...project, unsetVariables: [] }, new Registry(), 1);
-        return name => template.params.has(name) ? own.scope(name) : undefined;
+        const own = new Deployment(template, () => undefined, { name: undefined, location: undefined }, '', { ...project, unsetVariables: [] }, registry, 1);
+        return Object.assign((name: string) => template.params.has(name) ? own.scope(name) : undefined, { place: own.look });
     } catch (e: any) {
         project.problems.push({ file: path.basename(file), message: e.message });
         return () => undefined;
@@ -442,15 +467,14 @@ function parameters(file: string, project: Project): (name: string) => any {
 }
 
 export function loadDeployment(file: string, paramFile?: string): Project {
-    const dir = path.dirname(file);
+    const dir = path.dirname(file), registry = new Registry();
     const project: Project = {
-        language: file.endsWith('.bicep') ? 'bicep' : 'arm', title: path.basename(file), dir, resources: [], modules: [], problems: [], unsetVariables: [], providers: [], varFiles: [],
+        language: file.endsWith('.bicep') ? 'bicep' : 'arm', title: path.basename(file), dir, resources: [], modules: [], problems: [], unsetVariables: [], providers: [], varFiles: [], refused: () => registry.refused,
     };
-    const given = paramFile ? parameters(path.join(dir, paramFile), project) : () => undefined;
+    const given = paramFile ? parameters(path.join(dir, paramFile), project, registry) : () => undefined;
     if (paramFile) { project.varFiles.push(paramFile); }
     const template = readTemplate(file, project);
     if (!template) { return project; }
-    const registry = new Registry();
     const root = new Deployment(template, given, { name: new Unknown('resourceGroup().name'), location: undefined }, '', project, registry, 0);
     root.collect();
     registry.link();

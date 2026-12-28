@@ -173,14 +173,14 @@
       parts.push(el(`p.verdict${plan.setups.some(s => s.fits) ? '' : '.serious'}`, plan.verdict));
       if (plan.setups.length > 1) parts.push(el('fieldset', { id: 'setups' }, el('legend', 'Pick a setup to see it on the map'), plan.setups.map(s => el('label.setup',
         el('input', { type: 'radio', name: 'setup', value: s.id, ...(s.id === plan.chosen && { checked: '' }), onchange: () => send('setup', { id: s.id }) }),
-        el('span', s.name), el('span.amount', s.amount), el(`small${s.fits ? '.fits' : ''}`, s.room), s.loses && el(`small${s.loses.startsWith('You') ? '.minor' : ''}`, s.loses),
-        s.sizes.map(x => el('small', `${x.name}: `, x.changed ? el('b', x.size) : x.size)), s.more > 0 && el('small', `and ${s.more} more, see the code`)))));
-      const inCode = plan.changes.some(c => c.sets.length), reserving = plan.changes.length > 0 && !inCode;
+        el('span', s.name), el(`small${s.fits ? '.fits' : ''}`, s.fits ? 'fits' : 'over'), el('span.amount', s.amount), el('small.more', s.room), s.loses && el(`small.more${s.loses.startsWith('You') ? '.minor' : ''}`, s.loses),
+        s.sizes.map(x => el('small.more', `${x.name}: `, x.changed ? el('b', x.size) : x.size)), s.more > 0 && el('small.more', `and ${s.more} more, see the code`)))));
+      const inCode = plan.changes.some(c => c.sets.length), reserved = plan.changes.some(c => c.reserved), reserving = reserved && !inCode;
       if (plan.changes.length) parts.push(el('h2', 'What changes'), el('table.receipt', el('tbody', el('tr', el('td', 'Now'), el('td', plan.now)),
-        plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), inCode && keep(c, true)), el('td', `−${c.saving}`)))),
+        plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), c.sets.length > 0 && keep(c, true)), el('td', `−${c.saving}`)))),
         el('tfoot', el('tr', el('td', 'With these changes'), el('td', plan.after)), el('tr', el('td', 'Budget'), el('td', plan.budget)))),
         inCode && view.language !== 'arm' && [el('p', el('button', { onclick: () => send('apply') }, 'Put the changes in my files')), el('p.note', 'Shows the old and the new code. Save to keep the changes, or undo them.')],
-        reserving && el('p.note', 'You reserve in the Azure portal, under Reservations. Your code stays the same.'));
+        reserved && el('p.note', `You reserve in the Azure portal, under Reservations. ${reserving ? 'Your code stays the same.' : 'Deploy the new sizes first, then reserve them.'}`));
       if (plan.left.length) parts.push(el('h2', 'What costs the most after that'), el('p.note', 'For less than this, one of these has to go or be replaced by another service.'),
         el('table.receipt', el('tbody', plan.left.map(r => el('tr', el('td', codeLink(resource(r.id), r.name)), el('td', r.amount))))));
       if (plan.code.length) {
@@ -195,7 +195,7 @@
         inCode && el('p.note', risky ? 'Firewalls and the space for your data are never cut.' : 'Only sizes change. The number of copies, high availability and firewalls stay as you wrote them, and the space for your data never gets smaller.'),
         plan.notCounted > 0 && el('p.note.minor', `${plan.notCounted === 1 ? 'One resource is' : `${plan.notCounted} resources are`} billed by use or without a price, and not fully in these amounts. See Costs.`),
         plan.approximate && !reserving && el('p.note.minor', 'The built-in price list does not have your region. Savings follow East US, and a size may not be sold in your region.'),
-        el('p.note', `${reserving ? 'Reserved prices come from Microsoft, and are those of today.' : `Worked out on this computer with the price list of ${plan.asOf}.`} Your budget is not sent anywhere.`));
+        el('p.note', `${reserving ? '' : `Worked out on this computer with the price list of ${plan.asOf}. `}${reserved ? 'Reserved prices come from Microsoft, and are those of today. ' : ''}Your budget${inCode ? ' and these sizes are' : ' is'} not sent anywhere.`));
     }
     if (kept.length) parts.push(el('h2', 'Kept as they are'), el('ul.plain', kept.map(r => el('li', `${r.name} `, keep(r, false)))));
     const onSetup = document.activeElement?.name === 'setup';

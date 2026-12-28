@@ -1,5 +1,5 @@
 /** Reads Bicep: text -> tokens -> declarations. The values are worked out in deployment.ts. */
-import { Expr, Span, show } from './hcl';
+import { Expr, show, spans } from './hcl';
 import { Loop, Template, call, emptyTemplate, literal } from './template';
 
 interface Token { k: 'id' | 'num' | 'str' | 'op' | 'nl' | 'eof'; s: string; parts?: (string | Expr)[]; line: number; at: number; end: number }
@@ -92,7 +92,6 @@ class Parser {
     private p = 0;
     readonly out: Template;
     /** Where every value and every key is in the text. */
-    readonly spans = new Map<Expr, Span>();
     private inside?: string;
     private readonly nullable = new Set<string>();
 
@@ -122,15 +121,18 @@ class Parser {
         for (;;) {
             this.skip();
             if (this.done(1)) { return this; }
-            this.decorators();
-            this.statement();
+            this.statement(this.decorators());
             if (this.cur.k !== 'nl' && this.cur.k !== 'eof') { this.fail('expected the end of the line'); }
         }
     }
 
-    private decorators(): void { while (this.take('@')) { this.postfix(this.primary()); this.skip(); } }
+    private decorators(): Expr[] {
+        const found: Expr[] = [];
+        while (this.take('@')) { found.push(this.postfix(this.primary())); this.skip(); }
+        return found;
+    }
 
-    private statement(): void {
+    private statement(rules: Expr[]): void {
         const word = this.name(), { out } = this;
         switch (word) {
             case 'targetScope': case 'metadata': case 'assert':
@@ -141,7 +143,7 @@ class Parser {
             case 'import': return this.import();
             case 'param': {
                 const name = this.name(), kind = this.cur.s, nullable = this.type() || this.nullable.has(kind);
-                out.params.set(name, { fallback: this.take('=') ? this.expr() : undefined, nullable });
+                out.params.set(name, { fallback: this.take('=') ? this.expr() : undefined, nullable, rules });
                 return;
             }
             case 'var': { const name = this.name(); this.type(); this.need('='); out.vars.set(name, this.expr()); return; }
@@ -237,7 +239,7 @@ class Parser {
 
     expr(): Expr {
         const from = this.cur.at, e = this.choice();
-        this.spans.set(e, { from, to: this.toks[this.p - 1].end });
+        spans.set(e, { from, to: this.toks[this.p - 1].end });
         return e;
     }
 
@@ -364,7 +366,7 @@ class Parser {
             if (this.is('resource') && this.toks[this.p + 1].k === 'id') { this.p++; this.resource(); continue; }
             if (this.take('...')) { groups.push({ t: 'obj', items }, this.expr()); items = []; continue; }
             const { at, end } = this.cur, key: Expr = this.cur.k === 'str' ? this.primary() : literal(this.name());
-            this.spans.set(key, { from: at, to: end });
+            spans.set(key, { from: at, to: end });
             this.need(':'); this.skip();
             items.push([key, this.expr()]);
         }
@@ -375,4 +377,3 @@ const isSpread = (e: Expr): e is Extract<Expr, { t: 'call' }> => e.t === 'call' 
 
 /** Also reads a .bicepparam file, which is a Bicep file with only values. */
 export const parseBicep = (src: string, file: string): Template => new Parser(src, file).file().out;
-export const locateBicep = (src: string): { out: Template; spans: Map<Expr, Span> } => new Parser(src, '').file();

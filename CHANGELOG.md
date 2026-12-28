@@ -2,6 +2,18 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.8.0] - 2026-12-28
+
+### Added
+- "Put the changes in my files" changes sizes that come from a variable, a local, a parameter or a module
+  call: in the `.tfvars` or parameter file, or in the default. When something else uses the same value, it
+  shows you what, and you choose
+- Setups with smaller sizes and a reservation of 1 or 3 years together
+
+### Changed
+- Each setup in the Budget tab is one line, and the one you pick opens
+- Bicep: "What changes" names the settings as they are in your code, such as `sku.name`
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

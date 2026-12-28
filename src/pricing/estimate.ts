@@ -20,7 +20,7 @@ interface CostLine {
     /** What to look for when asking for the reserved price. */
     row: { service: string; region: string; product: string; sku: string; meter: string; armSku?: string };
 }
-interface ResourceCost {
+export interface ResourceCost {
     address: string;
     status: Status;
     monthly: number;
@@ -205,29 +205,41 @@ export const term = (years: number) => years === 1 ? '1 year' : `${years} years`
 /** One vCore is "1 vCore" when paid by the hour and "vCore" when reserved. */
 const unnumbered = (sku: string) => sku.replace(/^1 (?=vCore)| ZR(?= Zone)/g, '');
 
-/** Only with live prices: the built-in list has no reservations. What Azure does not reserve keeps its normal price.
+/** What a resource saves per month when it is reserved for 1 and for 3 years. Only with live prices: the built-in list has no reservations.
+ * Asks for all reservations of a service, so that the request does not say which size. The sizes of a plan (`planned`) are in no request at all.
  * shortcut: Azure Cache for Redis has other meter names when reserved, so it keeps its normal price until that is mapped. */
-export async function reserved(estimate: Estimate, prices: PriceBookOptions): Promise<Reserved[]> {
-    if (!prices.live || estimate.warning) { return []; }
-    const book = new PriceBook(prices), rate = await book.rate();
-    const out: Reserved[] = ([1, 3] as const).map(years => ({ years, monthly: estimate.monthly, resources: new Map() }));
-    await Promise.all([...estimate.resources.values()].filter(c => c.status === 'priced').map(async c => {
+export async function savings(prices: PriceBookOptions, planned = false): Promise<(c: ResourceCost) => Promise<[number, number]>> {
+    const book = new PriceBook(prices), normal = planned ? new PriceBook({ ...prices, live: false }) : book, rate = await book.rate();
+    return async c => {
+        const out: [number, number] = [0, 0];
+        if (c.status !== 'priced') { return out; }
         for (const l of c.lines) {
             if (l.usage || !l.monthly) { continue; }
             // A reservation covers the machine and not Windows on it, so it is compared with the same machine without Windows.
-            const { sku, meter, ...row } = l.row, query = { ...row, product: row.product.replace(/ Windows$/, '') };
-            const same = async (term: boolean) => (await book.rows({ ...query, term })).filter(r => unnumbered(r.sku) === unnumbered(sku) && r.meter === meter);
-            const terms = await same(true), normal = query.product === row.product ? l.monthly : (await same(false))[0]?.price * l.quantity * HOURS * rate;
-            for (const o of out) {
+            const { sku, meter, ...row } = l.row, product = row.product.replace(/ Windows$/, '');
+            const same = (rows: PriceRow[]) => rows.filter(r => r.meter === meter && r.product === product && unnumbered(r.sku) === unnumbered(sku));
+            const terms = same(await book.rows({ service: row.service, region: row.region, term: true }));
+            if (!terms.length) { continue; }
+            const now = product === row.product ? l.monthly : same(await normal.rows({ ...row, product }))[0]?.price * l.quantity * HOURS * rate;
+            [1, 3].forEach((years, i) => {
                 // The price is for the whole term, of one unit.
-                const term = terms.find(r => r.years === o.years), saving = term ? normal - term.price / (12 * o.years) * l.quantity * rate : 0;
-                if (!(saving > 0)) { continue; }
-                o.monthly -= saving;
-                o.resources.set(c.address, (o.resources.get(c.address) ?? c.monthly) - saving);
-            }
+                const term = terms.find(r => r.years === years), saving = term ? now - term.price / (12 * years) * l.quantity * rate : 0;
+                if (saving > 0) { out[i] += saving; }
+            });
         }
-    }));
-    book.save();
+        book.save();
+        return out;
+    };
+}
+
+/** What Azure does not reserve keeps its normal price. */
+export async function reserved(estimate: Estimate, prices: PriceBookOptions): Promise<Reserved[]> {
+    if (!prices.live || estimate.warning) { return []; }
+    const saves = await savings(prices);
+    const out: Reserved[] = ([1, 3] as const).map(years => ({ years, monthly: estimate.monthly, resources: new Map() }));
+    await Promise.all([...estimate.resources.values()].map(async c => (await saves(c)).forEach((saving, i) => {
+        if (saving > 0) { out[i].monthly -= saving; out[i].resources.set(c.address, c.monthly - saving); }
+    })));
     return out.filter(o => o.resources.size);
 }
 

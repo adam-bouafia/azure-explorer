@@ -14,7 +14,7 @@ export interface ResourceDeclaration extends Declared { type: string; /** How it
 export interface ModuleDeclaration extends Declared { source: string; /** A template written inside the deployment. */ template?: Template; /** Its expressions see the parameters of the template around it. */ outer?: boolean }
 export interface Template {
     file: string;
-    params: Map<string, { fallback?: Expr; nullable: boolean }>;
+    params: Map<string, { fallback?: Expr; nullable: boolean; /** What stands above it: @allowed([...]), @minValue(1). */ rules?: Expr[] }>;
     vars: Map<string, Expr>;
     outputs: Map<string, Expr>;
     functions: Map<string, { params: string[]; body: Expr }>;
@@ -26,5 +26,7 @@ export interface Template {
 export const emptyTemplate = (file: string): Template =>
     ({ file, params: new Map(), vars: new Map(), outputs: new Map(), functions: new Map(), resources: [], modules: [], imports: [] });
 
+/** What an object says for a name, when both are written out. */
+export const itemOf = (e: Expr | undefined, key: string): Expr | undefined => e?.t === 'obj' ? e.items.find(([k]) => k.t === 'lit' && k.v === key)?.[1] : undefined;
 export const literal = (v: any): Expr => ({ t: 'lit', v });
 export const call = (fn: string, args: Expr[], src: string): Expr => ({ t: 'call', fn: `fn:${fn.toLowerCase()}`, args, spread: false, src });

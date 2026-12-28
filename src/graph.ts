@@ -69,7 +69,7 @@ export function facts(r: Resource): [string, string][] {
 const sizeOf = (r: Resource) => facts(r).find(f => f[0] !== 'Region' && f[0] !== 'Addresses')?.[1];
 /** The size after a change; when the size stays, what the change does in a few words. */
 export function sizeWith(r: Resource, change?: Change): string | undefined {
-    if (change?.term) { return `Reserved for ${term(change.term)}`; }
+    if (change?.term && !change.sets.length) { return `Reserved for ${term(change.term)}`; }
     const now = sizeOf(r), to = sizeOf(resized(r, change));
     return !change || to && to !== now ? to : !change.halved && change.risks[0]?.split(':')[0] || capacity(change);
 }

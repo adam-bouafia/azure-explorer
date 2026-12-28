@@ -182,7 +182,9 @@ class Explorer implements vscode.CodeLensProvider {
         if (!model.estimate) { return; }
         const [since, terms] = await Promise.all([this.since(model, dir), reserved(model.estimate, this.prices()).catch(() => [])]);
         if (turn !== this.turn || !since && !terms.length) { return; }
-        this.model = { ...model, since, reserved: terms, plan: model.plan && withReserved(model.plan, model.estimate, terms) };
+        const plan = model.plan && await withReserved(model.plan, model.estimate, terms, this.prices()).catch(() => model.plan);
+        if (turn !== this.turn) { return; }
+        this.model = { ...model, since, reserved: terms, plan };
         this.draw(false);
     }
 
@@ -249,15 +251,25 @@ class Explorer implements vscode.CodeLensProvider {
     private async applyPlan(dir: string) {
         const { project } = this.model ?? {}, plan = this.model?.plan && choose(this.model.plan, this.setup);
         if (!project || project.language === 'arm' || !plan?.changes.some(c => c.sets.length)) { return; }
-        const at = (file: string) => vscode.Uri.file(path.resolve(folderOf(dir), file));
-        const names = [...new Set(plan.changes.map(c => project.resources.find(r => r.address === c.address)!.file))];
-        const documents = new Map(await Promise.all(names.map(async f => [f, await vscode.workspace.openTextDocument(at(f))] as const)));
-        if ([...documents.values()].some(d => d.isDirty)) { throw new Error('Save your files first: the suggestion belongs to the saved code.'); }
-        const { files, manual } = edits(project, plan, new Map([...documents].map(([f, d]) => [f, d.getText()])));
-        if (manual.length) { void vscode.window.showWarningMessage(`Change these yourself, because a variable, a parameter or a shared module sets the size: ${manual.join(', ')}.`); }
+        const read = () => load(dir, this.varFile(dir));
+        let filled = edits(read, plan.changes);
+        if (filled.also.length) {
+            const all = 'Change them too', { also, sharing } = filled;
+            const answer = await vscode.window.showWarningMessage(`${also.length === 1 ? 'One more thing changes' : `${also.length} more things change`}, because the code sets several sizes in one place.`,
+                { modal: true, detail: `These change too:\n${also.slice(0, 12).map(a => `${a.address} (${a.what})`).join('\n')}${also.length > 12 ? `\nand ${also.length - 12} more` : ''}\n\nThey share a variable, a parameter or a module with: ${sharing.join(', ')}` }, all, 'Leave those out');
+            if (!answer) { return; }
+            if (answer !== all) {
+                filled = edits(read, plan.changes.filter(c => !sharing.includes(c.address)));
+                filled.manual.push(...sharing.map(address => ({ address, why: 'left out' })));
+            }
+        }
+        const { files, manual } = filled;
+        if (manual.length) { void vscode.window.showWarningMessage(`Not in your files: ${manual.map(m => `${m.address} (${m.why})`).join(', ')}.`); }
         if (!files.size) { return; }
+        const documents = new Map(await Promise.all([...files.keys()].map(async f => [f, await vscode.workspace.openTextDocument(vscode.Uri.file(f))] as const)));
+        if ([...documents].some(([f, d]) => d.isDirty || d.getText() !== files.get(f)!.text)) { throw new Error('Save your files first: the suggestion belongs to the saved code.'); }
         const edit = new vscode.WorkspaceEdit();
-        for (const [file, list] of files) {
+        for (const [file, { edits: list }] of files) {
             const document = documents.get(file)!;
             this.before.set(document.uri.path, document.getText());
             for (const e of list) { edit.replace(document.uri, new vscode.Range(document.positionAt(e.from), document.positionAt(e.to)), e.text); }

@@ -2,7 +2,7 @@
   "name": "azure-explorer",
   "displayName": "Azure Explorer: Map and Cost",
   "description": "See your Terraform, Bicep or ARM code for Azure as a map, with what it costs per month at Microsoft's own prices.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "adam-bouafia",
   "icon": "media/icon.png",
   "repository": {

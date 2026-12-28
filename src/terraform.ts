@@ -1,7 +1,8 @@
 /** Loads a Terraform root module: variables, locals, tfvars, local modules, count and for_each. */
 import * as fs from 'fs';
 import * as path from 'path';
-import { Block, Body, Expr, Lazy, Scope, Unknown, entries, evaluate, isKnown, parseHcl, references, show } from './hcl';
+import { readCode } from './source';
+import { Block, Body, Expr, Lazy, Place, Scope, Unknown, entries, evaluate, isKnown, parseHcl, references, show } from './hcl';
 
 export type Attrs = Record<string, any>;
 export interface Instance {
@@ -21,6 +22,8 @@ export interface Resource {
     /** True when count or for_each depends on something only `terraform apply` knows. */
     countUnknown: boolean;
     refs: Ref[];
+    /** The code itself: a block in Terraform, an object in Bicep. */
+    code?: Place<Body | Expr>;
 }
 interface ModuleCall { name: string; source: string; resolved: boolean }
 interface Problem { file: string; message: string }
@@ -38,12 +41,14 @@ export interface Project {
     backend?: string;
     requiredVersion?: string;
     varFiles: string[];
+    /** Variables whose value breaks a rule in the code: a validation block, @allowed, @minValue or @maxValue. */
+    refused: () => string[];
 }
 
 const MAX_INSTANCES = 1000;
 const MAX_DEPTH = 10;
 
-type Inputs = Record<string, () => any>;
+type Inputs = Record<string, Place>;
 interface Call { keys: Instances; children: Module[] }
 interface Instances { list: { key?: string | number; value?: any }[]; unknown: boolean }
 
@@ -66,8 +71,8 @@ export class LazyMap extends Lazy {
 class Module {
     readonly blocks: Block[] = [];
     readonly calls = new Map<string, Call>();
-    private readonly variables = new Map<string, Block>();
-    private readonly locals = new Map<string, Expr>();
+    private readonly variables = new Map<string, { block: Block; file: string }>();
+    private readonly locals = new Map<string, { e: Expr; file: string }>();
     private readonly outputs = new Map<string, Block>();
     private readonly managed = new Map<string, { block: Block; file: string }>();
     private readonly roots: Record<string, any>;
@@ -76,28 +81,30 @@ class Module {
         readonly dir: string, readonly prefix: string, private readonly inputs: Inputs,
         readonly project: Project, readonly depth: number, private readonly parent?: { module: Module; call: Block }
     ) {
+        const calls: [Block, string][] = [];
         for (const file of tfFiles(dir)) {
             for (const block of this.read(file).blocks) {
                 this.blocks.push(block);
                 const [first, second] = block.labels;
-                if (block.type === 'variable') { this.variables.set(first, block); }
+                if (block.type === 'variable') { this.variables.set(first, { block, file }); }
                 else if (block.type === 'output') { this.outputs.set(first, block); }
-                else if (block.type === 'locals') { Object.entries(block.body.attrs).forEach(([k, v]) => this.locals.set(k, v)); }
+                else if (block.type === 'locals') { Object.entries(block.body.attrs).forEach(([k, e]) => this.locals.set(k, { e, file })); }
                 else if (block.type === 'resource') { this.managed.set(`${first}.${second}`, { block, file }); }
+                else if (block.type === 'module') { calls.push([block, file]); }
             }
         }
         this.roots = {
             var: new LazyMap(k => this.variable(k)),
-            local: new LazyMap(k => { const e = this.locals.get(k); return e && evaluate(e, this.scope); }),
+            local: new LazyMap(k => { const l = this.locals.get(k); return l && evaluate(l.e, this.scope); }),
             module: new LazyMap(k => this.moduleValue(k)),
             path: { module: '.', root: '.', cwd: '.' },
             terraform: { workspace: 'default' },
         };
-        for (const block of this.blocks) { if (block.type === 'module') { this.call(block); } }
+        for (const [block, file] of calls) { this.call(block, file); }
     }
 
     private read(file: string): Body {
-        try { return parseHcl(fs.readFileSync(file, 'utf8')); }
+        try { return parseHcl(readCode(file)); }
         catch (e: any) {
             this.project.problems.push({ file: path.relative(this.project.dir, file), message: e.message });
             return { attrs: {}, blocks: [], spans: {} };
@@ -110,9 +117,24 @@ class Module {
         return this.roots[name] = new LazyMap(n => this.resourceValue(`${name}.${n}`));
     };
 
+    private given(name: string): any { const from = this.inputs[name]; return from && evaluate(from.e, from.scope); }
+
+    readonly look = (name: string): Place | undefined => {
+        const [root, key] = name.split('.'), here = { scope: this.scope, look: this.look }, local = this.locals.get(key), variable = this.variables.get(key);
+        if (root === 'local') { return local && { ...local, ...here }; }
+        if (root !== 'var') { return undefined; }
+        const given = this.given(key), fallback = variable?.block.body.attrs.default;
+        return given !== undefined && given !== null ? this.inputs[key] : fallback && { e: fallback, file: variable!.file, ...here };
+    };
+
+    refused(): string[] {
+        const broken = (b: Block) => b.type === 'validation' && !!b.body.attrs.condition && evaluate(b.body.attrs.condition, this.scope) === false;
+        return [...[...this.variables].filter(([, { block }]) => block.body.blocks.some(broken)).map(([name]) => this.prefix + name), ...[...this.calls.values()].flatMap(c => c.children.flatMap(m => m.refused()))];
+    }
+
     private variable(name: string): any {
-        const block = this.variables.get(name);
-        const given = this.inputs[name]?.();
+        const block = this.variables.get(name)?.block;
+        const given = this.given(name);
         const fallback = block?.body.attrs.default;
         const value = given !== undefined && given !== null ? given : fallback ? evaluate(fallback, this.scope) : given;
         if (value === undefined) {
@@ -175,7 +197,7 @@ class Module {
         return { list: [{}], unknown: false };
     }
 
-    private call(block: Block): void {
+    private call(block: Block, file: string): void {
         const { source, version: _v, count: _c, for_each: _f, providers: _p, depends_on: _d, ...args } = block.body.attrs;
         const src = source ? String(evaluate(source, this.scope)) : '';
         const local = /^\.\.?(\/|$)/.test(src) ? path.resolve(this.dir, src) : undefined;
@@ -184,7 +206,7 @@ class Module {
         const keys = resolved ? this.instances(block) : { list: [], unknown: false };
         const children = keys.list.map(i => {
             const scope = this.instanceScope(i);
-            const inputs: Inputs = Object.fromEntries(Object.entries(args).map(([k, e]) => [k, () => evaluate(e, scope)]));
+            const inputs: Inputs = Object.fromEntries(Object.entries(args).map(([k, e]) => [k, { e, file, scope, look: this.look }]));
             return new Module(local!, `${this.prefix}module.${block.labels[0]}.`, inputs, this.project, this.depth + 1, { module: this, call: block });
         });
         this.calls.set(block.labels[0], { keys, children });
@@ -201,7 +223,8 @@ class Module {
             if (existing) { existing.instances.push(...instances); continue; }
             into.set(address, {
                 address, type, name, file: path.relative(this.project.dir, file), line: block.line,
-                instances, countUnknown: countUnknown || found.unknown, refs: this.refsOf(block.body, address)
+                instances, countUnknown: countUnknown || found.unknown, refs: this.refsOf(block.body, address),
+                code: { e: block.body, file, scope: this.scope, look: this.look }
             });
         }
         for (const call of this.calls.values()) { call.children.forEach(c => c.collect(into, countUnknown || call.keys.unknown)); }
@@ -226,7 +249,7 @@ class Module {
             const id = `${this.prefix}${root}.${name}.${rest.join('.')}`;
             if (!name || seen.has(id)) { return []; }
             const next = new Set(seen).add(id);
-            if (root === 'local') { const l = this.locals.get(name); return l ? this.targets(l, next) : []; }
+            if (root === 'local') { const l = this.locals.get(name); return l ? this.targets(l.e, next) : []; }
             if (root === 'var') { const a = this.parent?.call.body.attrs[name]; return a ? this.parent!.module.targets(a, next) : []; }
             if (root === 'module') {
                 const child = this.calls.get(name)?.children[0];
@@ -283,7 +306,7 @@ export function tfFiles(dir: string): string[] {
 }
 
 export function loadProject(dir: string, varFile?: string): Project {
-    const project: Project = { language: 'terraform', title: path.basename(dir), dir, resources: [], modules: [], problems: [], unsetVariables: [], providers: [], varFiles: [] };
+    const project: Project = { language: 'terraform', title: path.basename(dir), dir, resources: [], modules: [], problems: [], unsetVariables: [], providers: [], varFiles: [], refused: () => root.refused() };
     const names = fs.readdirSync(dir).sort();
     // Terraform's own order: terraform.tfvars, then *.auto.tfvars, then -var-file.
     const files = [...names.filter(n => n === 'terraform.tfvars'), ...names.filter(n => n.endsWith('.auto.tfvars'))].map(n => path.join(dir, n));
@@ -295,7 +318,7 @@ export function loadProject(dir: string, varFile?: string): Project {
     for (const file of files) {
         const name = path.relative(dir, file);
         try {
-            for (const [k, e] of Object.entries(parseHcl(fs.readFileSync(file, 'utf8')).attrs)) { inputs[k] = () => evaluate(e, () => undefined); }
+            for (const [k, e] of Object.entries(parseHcl(readCode(file)).attrs)) { inputs[k] = { e, file, scope: () => undefined, look: () => undefined }; }
             project.varFiles.push(name);
         } catch (e: any) { project.problems.push({ file: name, message: e.message }); }
     }

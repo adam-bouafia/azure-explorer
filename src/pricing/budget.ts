@@ -6,8 +6,8 @@
  */
 import { Unknown } from '../hcl';
 import { Attrs, Project, Resource, known, list, regionOf } from '../terraform';
-import { Estimate, Reserved, Usage, homeRegion, price, term } from './estimate';
-import { PriceBook } from './priceBook';
+import { Estimate, Reserved, ResourceCost, Usage, homeRegion, price, savings, term } from './estimate';
+import { PriceBook, PriceBookOptions } from './priceBook';
 
 /** What the user asked for. `keep` holds the addresses that must stay as they are; with `up`, standby servers and extra copies are never cut. */
 export interface Budget { amount: number; currency: string; keep: string[]; up?: boolean }
@@ -26,16 +26,16 @@ interface Option {
     /** Extra weight for what should come last. */
     last?: number;
 }
-export interface Change { address: string; sets: (Set & { from: any })[]; halved: number; what: string[]; risks: string[]; loses: string[]; last: number; saving: number; /** Nothing is left that costs a fixed amount: the rest is billed by use. */ byUse: boolean; /** The same size, reserved for this many years. */ term?: number }
+export interface Change { address: string; sets: (Set & { from: any })[]; halved: number; what: string[]; risks: string[]; loses: string[]; last: number; saving: number; /** Nothing is left that costs a fixed amount: the rest is billed by use. */ byUse: boolean; /** Reserved for this many years. */ term?: number; /** What it costs after the change, with the built-in prices. */ cost?: ResourceCost }
 /** One way to run the project. Without changes it is what the code says now. */
 export interface Setup {
-    id: 'now' | 'budget' | 'same' | 'sizes' | 'cheapest' | 'reserved1' | 'reserved3';
+    id: 'now' | 'budget' | 'same' | 'sizes' | 'cheapest' | 'reserved1' | 'reserved3' | 'both1' | 'both3';
     after: number; fits: boolean; changes: Change[];
     /** What still costs the most after the changes, biggest first. */
     left: { address: string; monthly: number }[];
 }
 /** The setup that suits the budget best, and all setups to choose from: what there is now first, then from dear to cheap. */
-export interface Plan extends Setup { budget: number; before: number; asOf: string; approximate: boolean; setups: Setup[] }
+export interface Plan extends Setup { budget: number; before: number; asOf: string; approximate: boolean; setups: Setup[]; /** Per resource, everything that can change. */ choices: Change[][] }
 /** The plan with another setup chosen; what there is now when that setup is not offered. */
 export const choose = (plan: Plan, id: string): Plan => ({ ...plan, ...plan.setups.find(s => s.id === id) ?? plan.setups[0] });
 
@@ -176,7 +176,7 @@ const LEVERS: [type: RegExp, ...levers: Lever[]][] = [
     [/^managed_disk$/, slower('storage_account_type')],
 ];
 
-type Combined = Omit<Change, 'address' | 'saving' | 'byUse'>;
+type Combined = Omit<Change, 'address' | 'saving' | 'byUse' | 'term' | 'cost'>;
 export const apply = (attrs: Attrs, sets: Set[]) => sets.reduce((a, s) => write(a, s.path.split('.'), s.to), attrs);
 export const resized = (r: Resource, change?: { sets: Set[] }): Resource => change ? { ...r, instances: r.instances.map(i => ({ ...i, attrs: apply(i.attrs, change.sets) })) } : r;
 const CAPACITY = ['About the same capacity', 'About half the capacity', 'About a quarter of the capacity', 'About an eighth of the capacity', 'About 1/16 of the capacity'];
@@ -204,34 +204,67 @@ function options(r: Resource, all: Map<string, Resource>, up = false): Combined[
 interface Best { cost: number; change?: Change; rest?: Best }
 /** The cheapest set of changes for each amount of loss, least loss first. Halving one thing twice counts as four halvings, so cuts are spread out. */
 function search(start: number, choices: Change[][]): Best[] {
-    let best: (Best | undefined)[] = [{ cost: start }];
+    let found: (Best | undefined)[] = [{ cost: start }];
     for (const changes of choices) {
-        const next = [...best];
+        const next = [...found];
         for (const change of changes) {
             const more = loss(change);
-            best.forEach((rest, at) => {
+            found.forEach((rest, at) => {
                 if (rest && rest.cost - change.saving < (next[at + more]?.cost ?? Infinity)) { next[at + more] = { cost: rest.cost - change.saving, change, rest }; }
             });
         }
-        best = next;
+        found = next;
     }
-    return best.filter((b): b is Best => !!b);
+    return found.filter((b): b is Best => !!b);
+}
+/** Sizes alone when those reach the budget. Else what loses the least, or else the cheapest there is. */
+function best(start: number, choices: Change[][], budget: number) {
+    const fits = (b: Best) => b.cost <= budget + 0.005;
+    const sizes = search(start, choices.map(c => c.filter(x => !x.risks.length && x.halved <= MODEST))), cuts = search(start, choices);
+    return { sizes, cuts, chosen: sizes.find(fits) ?? cuts.find(fits) ?? cheapestOf(cuts) };
+}
+function changesOf(from: Best): Change[] {
+    const changes: Change[] = [];
+    for (let at: Best | undefined = from; at; at = at.rest) { if (at.change) { changes.push(at.change); } }
+    return changes.sort((a, b) => b.saving - a.saving);
 }
 const cheapestOf = (plans: Best[]) => plans.reduce((a, b) => b.cost < a.cost - 0.005 ? b : a);
 
 const leftOf = (estimate: Estimate, changes: Change[]) => [...estimate.resources.values()].map(c => ({ address: c.address, monthly: c.monthly - (changes.find(x => x.address === c.address)?.saving ?? 0) }))
     .filter(x => x.monthly >= 0.005).sort((a, b) => b.monthly - a.monthly);
 
-/** Adds the sizes of now with a reservation. Their prices come later than the plan, and never from the built-in list. */
-export function withReserved(plan: Plan, estimate: Estimate, offers: Reserved[]): Plan {
-    const setups = offers.map(({ years, monthly, resources }): Setup => {
-        const changes = [...resources].map(([address, after]): Change => ({
-            address, sets: [], halved: 0, what: [`The same size, reserved for ${term(years)}`], last: 0, saving: estimate.resources.get(address)!.monthly - after, byUse: false, term: years,
-            risks: [`You commit to ${term(years)}: Microsoft limits what you can return or exchange`], loses: [`the freedom to stop or resize for ${term(years)}`],
-        })).sort((a, b) => b.saving - a.saving);
-        return { id: `reserved${years}`, after: monthly, fits: monthly <= plan.budget + 0.005, changes, left: leftOf(estimate, changes) };
+const setupOf = (id: Setup['id'], after: number, changes: Change[], estimate: Estimate, budget: number): Setup => ({ id, after, fits: after <= budget + 0.005, changes, left: leftOf(estimate, changes) });
+
+/** The costs after a change, at the prices of today and in the region where the resource really is. */
+function changedCost({ cost, saving }: Change, now: ResourceCost): ResourceCost {
+    const monthly = now.monthly - saving, factor = monthly / cost!.monthly;
+    return { ...cost!, monthly, lines: cost!.lines.map(l => ({ ...l, monthly: l.monthly * factor, row: { ...l.row, region: l.row.region === cost!.region ? now.region : l.row.region } })) };
+}
+
+/** Adds setups with a reservation: the sizes of now, and the best for the budget when everything that can be is reserved. Their prices come later than the plan, and never from the built-in list.
+ * shortcut: of two sizes that lose the same, the plan kept the one with the lowest normal price; with a reservation the other one could be a little cheaper. */
+export async function withReserved(plan: Plan, estimate: Estimate, offers: Reserved[], prices: PriceBookOptions): Promise<Plan> {
+    const saves = offers.length && plan.choices.length ? await savings(prices, true) : undefined, added: Setup[] = [];
+    const reserve = (c: Change, years: 1 | 3): Change => ({
+        ...c, term: years, risks: [...c.risks, `You commit to ${term(years)}: Microsoft limits what you can return or exchange`], loses: [...c.loses, `the freedom to stop or resize for ${term(years)}`],
     });
-    return { ...plan, setups: [...plan.setups, ...setups].sort((a, b) => b.after - a.after) };
+    for (const { years, monthly, resources } of offers) {
+        const now = (address: string) => estimate.resources.get(address)!, kept = (address: string) => now(address).monthly - (resources.get(address) ?? now(address).monthly);
+        const same = [...resources.keys()].map(address => reserve({ address, sets: [], halved: 0, what: [`The same size, reserved for ${term(years)}`], last: 0, saving: kept(address), byUse: false, risks: [], loses: [] }, years)).sort((a, b) => b.saving - a.saving);
+        added.push(setupOf(`reserved${years}`, monthly, same, estimate, plan.budget));
+        if (!saves) { continue; }
+        // The search starts with everything reserved, so a change counts for what it saves on top of that.
+        const choices = await Promise.all(plan.choices.map(list => Promise.all(list.map(async (c): Promise<Change> => {
+            const more = (await saves(changedCost(c, now(c.address))))[years === 1 ? 0 : 1];
+            return { ...c, saving: c.saving + more - kept(c.address), term: more > 0 ? years : undefined };
+        }))));
+        const { chosen } = best(monthly, choices.map(list => list.filter(c => c.saving > 0.005)), plan.budget), sized = changesOf(chosen);
+        // Without a change, or when nothing it picked can be reserved, it is a setup that is there already.
+        if (!sized.length || plan.setups.some(s => Math.abs(s.after - chosen.cost) < 0.005)) { continue; }
+        const changes = sized.map(c => { const whole = { ...c, saving: c.saving + kept(c.address) }; return c.term ? reserve({ ...whole, what: [...c.what, `Reserved for ${term(years)}`] }, years) : whole; });
+        added.push(setupOf(`both${years}`, chosen.cost, [...changes, ...same.filter(s => !changes.some(c => c.address === s.address))].sort((a, b) => b.saving - a.saving), estimate, plan.budget));
+    }
+    return { ...plan, setups: [...plan.setups, ...added].sort((a, b) => b.after - a.after) };
 }
 
 export async function fit(project: Project, estimate: Estimate, wish: Budget, snapshotFile: string, usage: Usage = {}, defaultRegion = ''): Promise<Plan> {
@@ -255,21 +288,15 @@ export async function fit(project: Project, estimate: Estimate, wish: Budget, sn
             // The built-in list gives the ratio; the price of today gives the amount.
             const saving = now.monthly * (1 - cost.monthly / offline.monthly), key = `${loss(o)}|${o.halved}|${o.risks.length}`;
             if (!/^(priced|usage|free)$/.test(cost.status) || saving < 0.005 || saving <= (cheapest.get(key)?.saving ?? 0) + 0.005) { continue; }
-            cheapest.set(key, { ...o, address: r.address, saving, byUse: cost.status === 'usage' });
+            cheapest.set(key, { ...o, address: r.address, saving, byUse: cost.status === 'usage', cost });
         }
         if (cheapest.size) { choices.push([...cheapest.values()]); }
         if (cheapest.size && !book.bundled(regionOf(r, r.instances[0].attrs, all) ?? home)) { approximate = true; }
     }
-    const fits = (b: Best) => b.cost <= budget + 0.005;
-    const sizes = search(estimate.monthly, choices.map(c => c.filter(x => !x.risks.length && x.halved <= MODEST))), cuts = search(estimate.monthly, choices);
-    const setup = (id: Setup['id'], best: Best): Setup => {
-        const changes: Change[] = [];
-        for (let at: Best | undefined = best; at; at = at.rest) { if (at.change) { changes.push(at.change); } }
-        return { id, after: best.cost, fits: fits(best), changes: changes.sort((a, b) => b.saving - a.saving), left: leftOf(estimate, changes) };
-    };
-    const chosen = setup('budget', sizes.find(fits) ?? cuts.find(fits) ?? cheapestOf(cuts));
+    const setup = (id: Setup['id'], from: Best): Setup => setupOf(id, from.cost, changesOf(from), estimate, budget);
+    const { sizes, cuts, ...found } = best(estimate.monthly, choices, budget), chosen = setup('budget', found.chosen);
     const setups = [setup('now', { cost: estimate.monthly }), chosen, setup('same', sizes[0]), setup('sizes', cheapestOf(sizes)), setup('cheapest', cheapestOf(cuts))]
         // Two setups with the same price are the same choice; the first name fits best.
         .filter((s, i, every) => every.findIndex(x => Math.abs(x.after - s.after) < 0.005) === i).sort((a, b) => b.after - a.after);
-    return { ...chosen, budget, before: estimate.monthly, asOf: book.date, approximate, setups };
+    return { ...chosen, budget, before: estimate.monthly, asOf: book.date, approximate, setups, choices };
 }

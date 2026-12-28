@@ -29,6 +29,14 @@ export type Expr =
 
 /** Where something is in the source. */
 export interface Span { from: number; to: number }
+/** Where each expression is in its file. */
+export const spans = new WeakMap<Expr, Span>();
+/** Code, and what the names in it stand for. */
+export interface Place<T = Expr> {
+    e: T; file: string; scope: Scope;
+    /** Where the value of var.x, local.x or a Bicep name is written, for as far as that is known. */
+    look: (name: string) => Place | undefined;
+}
 export interface Block { type: string; labels: string[]; line: number; body: Body; span: Span }
 export interface Body { attrs: Record<string, Expr>; blocks: Block[]; /** `value` is where the part after the = starts. */ spans: Record<string, Span & { value: number }> }
 
@@ -183,6 +191,14 @@ class Parser {
     }
 
     expr(): Expr {
+        const from = this.cur.at, e = this.choice();
+        let last = this.p - 1;
+        while (this.toks[last].k === 'nl') { last--; }
+        spans.set(e, { from, to: this.toks[last].end });
+        return e;
+    }
+
+    private choice(): Expr {
         const c = this.binary(0);
         const save = this.p;
         this.skip();
@@ -321,6 +337,8 @@ class Parser {
 const text = (t: Token): string => t.k === 'str' ? (t.parts ?? []).filter(p => typeof p === 'string').join('') : t.s;
 
 export const parseHcl = (src: string): Body => new Parser(src).body('eof');
+/** One value. JSON is written the same way, so this finds places in a JSON file too. */
+export const parseValue = (src: string): Expr => new Parser(src).only();
 
 /** Looks a root name up ("var", "local", "azurerm_subnet", "each" ...). Returns undefined when it does not exist. */
 export type Scope = (name: string) => any;

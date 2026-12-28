@@ -1,7 +1,8 @@
 /** Everything the panel shows, as plain data. Only named facts leave this file, never whole attributes. */
 import { Project } from './terraform';
 import { Difference, Estimate, Reserved, formula, term } from './pricing/estimate';
-import { Plan, Setup, capacity, choose } from './pricing/budget';
+import { Change, Plan, Setup, capacity, choose } from './pricing/budget';
+import { named } from './pricing/arm';
 import { CodeLine, suggestion } from './pricing/suggestion';
 import { Finding, missingTags } from './security';
 import { Graph, Group, facts, sizeWith } from './graph';
@@ -19,7 +20,7 @@ interface ViewPlan {
     chosen: string; setups: { id: string; name: string; amount: string; room: string; fits: boolean; loses: string; sizes: { name: string; size: string; changed: boolean }[]; more: number }[];
     budget: string; amount: number; fits: boolean; verdict: string; now: string; after: string; asOf: string; approximate: boolean; notCounted: number;
     code: CodeLine[];
-    changes: { id: string; name: string; sets: { path: string; from: string; to: string }[]; what: string; risks: string[]; saving: string }[];
+    changes: { id: string; name: string; sets: { path: string; from: string; to: string }[]; what: string; risks: string[]; saving: string; reserved: boolean }[];
     left: { id: string; name: string; amount: string }[];
 }
 interface View {
@@ -46,6 +47,7 @@ export function buildView(project: Project, graph: Graph, estimate: Estimate | u
     const currency = estimate?.currency ?? 'USD';
     const nameOf = (address: string) => names.get(address) ?? project.resources.find(r => r.address === address)?.name ?? address;
     const chosen = plan && choose(plan, setup);
+    const byName = (c: Change) => { const r = project.resources.find(x => x.address === c.address)!; return project.language === 'bicep' && c.sets.length ? named(r.type, r.instances[0], c.sets) : undefined; };
     // Every setup names the same resources, so they can be compared: the ones that change in at least one of them.
     const varying = project.resources.filter(r => plan?.setups.some(s => s.changes.some(c => c.address === r.address)))
         .sort((a, b) => estimate!.resources.get(b.address)!.monthly - estimate!.resources.get(a.address)!.monthly);
@@ -75,7 +77,7 @@ export function buildView(project: Project, graph: Graph, estimate: Estimate | u
         plan: plan && chosen && {
             chosen: chosen.id,
             setups: plan.setups.map(s => ({
-                id: s.id, name: s.id === 'budget' && !s.fits ? NAMES.cheapest : NAMES[s.id], amount: money(s.after, currency), fits: s.fits,
+                id: s.id, name: s.fits ? NAMES[s.id] : s.id === 'budget' ? NAMES.cheapest : NAMES[s.id].replace('Best', 'Cheapest'), amount: money(s.after, currency), fits: s.fits,
                 room: `${money(Math.abs(plan.budget - s.after), currency)} ${s.fits ? 'under' : 'over'} your budget`, loses: lost(s), more: Math.max(0, varying.length - SHOWN),
                 sizes: varying.slice(0, SHOWN).map(r => {
                     const change = s.changes.find(c => c.address === r.address);
@@ -87,9 +89,9 @@ export function buildView(project: Project, graph: Graph, estimate: Estimate | u
             code: suggestion(project, estimate!, chosen),
             left: chosen.fits || !chosen.changes.length || chosen.id !== plan.setups.at(-1)!.id ? [] : chosen.left.slice(0, 4).map(x => ({ id: x.address, name: nameOf(x.address), amount: money(x.monthly, currency) })),
             changes: chosen.changes.map(c => ({
-                id: c.address, name: nameOf(c.address), saving: money(c.saving, currency), risks: c.risks, what: [...(c.term ? [] : [capacity(c)]), ...c.what].join('. '),
-                // Bicep and ARM do not use Terraform's names, so there the values speak for themselves.
-                sets: c.sets.map(x => ({ path: project.language === 'terraform' ? x.path : '', from: shown(x.from), to: shown(x.to) }))
+                id: c.address, name: nameOf(c.address), saving: money(c.saving, currency), risks: c.risks, reserved: !!c.term, what: [...(c.sets.length ? [capacity(c)] : []), ...c.what].join('. '),
+                // An ARM template does not use Terraform's names either, so there the values speak for themselves.
+                sets: (byName(c) ?? c.sets.map(x => ({ ...x, path: project.language === 'terraform' ? x.path : '' }))).map(x => ({ path: x.path, from: shown(x.from), to: shown(x.to) }))
             }))
         },
         kept: keep.filter(address => project.resources.some(r => r.address === address)).map(id => ({ id, name: nameOf(id) })),
@@ -100,7 +102,7 @@ export function buildView(project: Project, graph: Graph, estimate: Estimate | u
     };
 }
 
-const NAMES: Record<Setup['id'], string> = { now: 'What you have now', budget: 'Best for your budget', same: 'Same capacity for less', sizes: 'Smaller sizes only', cheapest: 'Cheapest found', reserved1: 'Same sizes, reserved for 1 year', reserved3: 'Same sizes, reserved for 3 years' };
+const NAMES: Record<Setup['id'], string> = { now: 'What you have now', budget: 'Best for your budget', same: 'Same capacity for less', sizes: 'Smaller sizes only', cheapest: 'Cheapest found', reserved1: 'As now, reserved 1 year', reserved3: 'As now, reserved 3 years', both1: 'Best, reserved 1 year', both3: 'Best, reserved 3 years' };
 const LOST = ['', 'up to half of the capacity', 'up to three quarters of the capacity', 'most of the capacity'];
 /** What a setup gives up, in one line. */
 function lost({ changes }: Setup): string {
@@ -118,6 +120,6 @@ function verdict({ budget, before, after, fits, changes, setups }: Plan, currenc
     if (fits) { return `${over} It fits with ${changes.length === 1 ? 'one change' : `${changes.length} changes`}: ${money(after, currency)}.`; }
     // Prices for a reservation come from Microsoft, so they can fit where the built-in list finds nothing.
     const other = setups.find(s => s.fits);
-    if (other) { return `${over} It fits when you reserve: ${money(other.after, currency)}.`; }
+    if (other) { return `${over} It fits ${other.changes.some(c => c.sets.length) ? 'with smaller sizes that you reserve' : 'when you reserve'}: ${money(other.after, currency)}.`; }
     return `${over} ${changes.length ? `The cheapest setup found is ${money(after, currency)}, still ${money(after - budget, currency)} over.` : 'Nothing cheaper is known for these resources.'}`;
 }

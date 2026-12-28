@@ -1,7 +1,7 @@
 /** Says a change of the budget plan in the names that Bicep uses. The rest of the plan speaks Terraform. */
 import { describe } from '../armtypes';
 import { Lazy, Unknown } from '../hcl';
-import { Instance, list } from '../terraform';
+import { Attrs, Instance, list } from '../terraform';
 import { CodeLine } from './suggestion';
 import { Set as Change, apply } from './budget';
 
@@ -50,7 +50,7 @@ function write(v: any, [key, ...rest]: string[], value: any): any {
 }
 
 /** The same resource after the change, in ARM's names. Undefined when there is no sure way to write it. */
-export function changed(type: string, { arm, attrs }: Instance, sets: Change[]): { body: any; paths: Set<string> } | undefined {
+export function changed(type: string, { arm, attrs }: Instance, sets: Change[]): { body: any; attrs: Attrs; paths: Set<string> } | undefined {
     if (!arm) { return undefined; }
     const paths = new Set<string>();
     let { body } = arm;
@@ -64,9 +64,20 @@ export function changed(type: string, { arm, attrs }: Instance, sets: Change[]):
         }
     }
     // Read back what was written: it has to mean what the plan was priced with.
-    const got = describe(arm.type, body).attrs, wanted = apply(attrs, sets);
-    const at = (a: any, path: string) => path.split('.').reduce((v, k) => list(v)[0]?.[k], a);
-    return sets.every(s => String(at(got, s.path)) === String(at(wanted, s.path))) ? { body, paths } : undefined;
+    const got = describe(arm.type, body).attrs;
+    return agrees(got, apply(attrs, sets), sets) ? { body, attrs: got, paths } : undefined;
+}
+const at = (attrs: Attrs, path: string) => path.split('.').reduce((v: any, k) => list(v)[0]?.[k], attrs);
+/** Do both say the same about what a change sets? A number can be written as text. */
+export const agrees = (a: Attrs, b: Attrs, sets: Change[]) => sets.every(s => String(at(a, s.path)) === String(at(b, s.path)));
+
+/** What a change sets, in the names of the code: sku.name, hardwareProfile.vmSize. */
+export function named(type: string, instance: Instance, sets: Change[]): { path: string; from: any; to: any }[] | undefined {
+    const next = changed(type.replace(/^azurerm_/, ''), instance, sets);
+    return next && [...next.paths].filter(path => read(next.body, path) !== undefined).map(path => {
+        const size = (body: any) => { const v = read(body, path); return /Bytes$/.test(path) && typeof v === 'number' ? `${v / 2 ** 30} GB` : v; };
+        return { path: path.split('.').filter(k => !/^(properties|\d+)$/.test(k)).slice(-2).join('.'), from: size(instance.arm!.body), to: size(next.body) };
+    });
 }
 
 /** Bicep has no numbers with a decimal point. */
