@@ -42,7 +42,7 @@ const PRICED = new RegExp(`^(${[
 ].join('|')})$`);
 
 const isObject = (v: any) => typeof v === 'object' && v !== null && !(v instanceof Lazy) && !(v instanceof Unknown);
-const read = (v: any, path: string): any => path.split('.').reduce((x, k) => isObject(x) ? x[k] : undefined, v);
+export const read = (v: any, path: string): any => path.split('.').reduce((x, k) => isObject(x) ? x[k] : undefined, v);
 function write(v: any, [key, ...rest]: string[], value: any): any {
     const copy = Array.isArray(v) ? [...v] : { ...v };
     copy[key] = rest.length ? write(copy[key], rest, value) : value;
@@ -50,7 +50,7 @@ function write(v: any, [key, ...rest]: string[], value: any): any {
 }
 
 /** The same resource after the change, in ARM's names. Undefined when there is no sure way to write it. */
-function changed(type: string, { arm, attrs }: Instance, sets: Change[]): { body: any; paths: Set<string> } | undefined {
+export function changed(type: string, { arm, attrs }: Instance, sets: Change[]): { body: any; paths: Set<string> } | undefined {
     if (!arm) { return undefined; }
     const paths = new Set<string>();
     let { body } = arm;
@@ -70,7 +70,7 @@ function changed(type: string, { arm, attrs }: Instance, sets: Change[]): { body
 }
 
 /** Bicep has no numbers with a decimal point. */
-const written = (v: any) => typeof v === 'string' ? `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$\{/g, '\\${')}'` : typeof v === 'number' && !Number.isInteger(v) ? `json('${v}')` : String(v);
+export const written = (v: any) => typeof v === 'string' ? `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\$\{/g, '\\${')}'` : typeof v === 'number' && !Number.isInteger(v) ? `json('${v}')` : String(v);
 
 function lines(before: any, after: any, paths: Set<string>, all: boolean, indent: string, path = ''): CodeLine[] {
     return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].flatMap((key): CodeLine[] => {

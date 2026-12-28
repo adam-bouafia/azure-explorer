@@ -55,6 +55,7 @@ export function suggestion(project: Project, estimate: Estimate, plan: Plan): Co
         const write = (all: boolean) => r.instances.map(i => terraform ? body(i.attrs, apply(i.attrs, sets), changed, all) : bicep(r.type, i, sets, all));
         const copies = write(true), same = copies.every(c => JSON.stringify(c) === JSON.stringify(copies[0]));
         const amount = cost.status === 'usage' ? 'billed by use, not in the total' : cost.status === 'unpriced' ? 'no price found, not in the total'
+            : change?.byUse ? `billed by use, was ${money(cost.monthly, estimate.currency)} per month`
             : `${money(cost.monthly - (change?.saving ?? 0), estimate.currency)} per month${change ? `, was ${money(cost.monthly, estimate.currency)}` : ', stays the same'}`;
         const inner = same ? copies[0] : [...write(false)[0], { text: `  ${comment} The rest differs per copy and stays as it is`, kind: 'note' } as CodeLine];
         const { arm } = r.instances[0], head = terraform ? `resource "${r.type}" "${r.name}" {` : arm?.head ?? `resource ${r.name.split('::').pop()} '${r.type}' = {`;

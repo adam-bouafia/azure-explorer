@@ -6,11 +6,11 @@
  */
 import { Unknown } from '../hcl';
 import { Attrs, Project, Resource, known, list, regionOf } from '../terraform';
-import { Estimate, Usage, homeRegion, price } from './estimate';
+import { Estimate, Reserved, Usage, homeRegion, price, term } from './estimate';
 import { PriceBook } from './priceBook';
 
-/** What the user asked for. `keep` holds the addresses that must stay as they are. */
-export interface Budget { amount: number; currency: string; keep: string[] }
+/** What the user asked for. `keep` holds the addresses that must stay as they are; with `up`, standby servers and extra copies are never cut. */
+export interface Budget { amount: number; currency: string; keep: string[]; up?: boolean }
 export interface Set { path: string; to: any }
 interface Option {
     sets: Set[];
@@ -19,18 +19,27 @@ interface Option {
     what?: string;
     /** What gets lost besides capacity. */
     risk?: string;
+    /** The same in a few words, for "You lose: ...". */
+    loses?: string;
+    /** The project can go down more easily. */
+    down?: boolean;
     /** Extra weight for what should come last. */
     last?: number;
 }
-export interface Change { address: string; sets: (Set & { from: any })[]; halved: number; what: string[]; risks: string[]; last: number; saving: number }
-export interface Plan {
-    budget: number; before: number; after: number; fits: boolean; changes: Change[];
+export interface Change { address: string; sets: (Set & { from: any })[]; halved: number; what: string[]; risks: string[]; loses: string[]; last: number; saving: number; /** Nothing is left that costs a fixed amount: the rest is billed by use. */ byUse: boolean; /** The same size, reserved for this many years. */ term?: number }
+/** One way to run the project. Without changes it is what the code says now. */
+export interface Setup {
+    id: 'now' | 'budget' | 'same' | 'sizes' | 'cheapest' | 'reserved1' | 'reserved3';
+    after: number; fits: boolean; changes: Change[];
     /** What still costs the most after the changes, biggest first. */
     left: { address: string; monthly: number }[];
-    asOf: string; approximate: boolean;
 }
+/** The setup that suits the budget best, and all setups to choose from: what there is now first, then from dear to cheap. */
+export interface Plan extends Setup { budget: number; before: number; asOf: string; approximate: boolean; setups: Setup[] }
+/** The plan with another setup chosen; what there is now when that setup is not offered. */
+export const choose = (plan: Plan, id: string): Plan => ({ ...plan, ...plan.setups.find(s => s.id === id) ?? plan.setups[0] });
 
-type Size = { to: string | number; halved: number; what?: string; risk?: string };
+type Size = { to: string | number; halved: number } & Pick<Option, 'what' | 'risk' | 'loses' | 'down'>;
 /** One thing that can change about a resource, apart from the others. */
 type Lever = (attrs: Attrs, r: Resource, all: Map<string, Resource>) => Option[];
 
@@ -55,7 +64,7 @@ const halves = (n: number, allowed: (n: number) => boolean): { to: number; halve
 const oneOf = (...sizes: number[]) => (n: number) => sizes.includes(n);
 const whole = (least: number, step = 1) => (n: number) => n >= least && n % step === 0;
 
-const BURSTABLE = 'Burstable: full speed only for short periods';
+const BURSTABLE = { risk: 'Burstable: full speed only for short periods', loses: 'constant full speed' };
 /** Only families where the number in the name is the number of vCPUs, and memory shrinks along with it. */
 function machine(current: string): Size[] {
     const m = /^(Standard_)([DEFB])(\d+)([a-z]*)(?:_v(\d+))?$/i.exec(current);
@@ -68,8 +77,8 @@ function machine(current: string): Size[] {
         ...(halved ? [{ to: name(n), halved }] : []),
         ...(/[DE]/.test(f) && v >= 5 && /^d?s$/i.test(extra) ? [{ to: name(n, `a${extra}`), halved, what: 'AMD instead of Intel' }] : []),
         // The same vCPUs and memory as a D size. Arm sizes (with a p) need other software, so they stay.
-        ...(f === 'D' && /^a?d?s$/i.test(extra) && [2, 4, 8, 16].includes(n) ? [{ to: `Standard_B${n}as_v2`, halved, risk: BURSTABLE }] : []),
-        ...(f === 'D' && /^a?d?s$/i.test(extra) && n === 2 ? [{ to: 'Standard_B2als_v2', halved: halved + 1, risk: BURSTABLE }] : []),
+        ...(f === 'D' && /^a?d?s$/i.test(extra) && [2, 4, 8, 16].includes(n) ? [{ to: `Standard_B${n}as_v2`, halved, ...BURSTABLE }] : []),
+        ...(f === 'D' && /^a?d?s$/i.test(extra) && n === 2 ? [{ to: 'Standard_B2als_v2', halved: halved + 1, ...BURSTABLE }] : []),
     ]);
 }
 function flexible(current: string): Size[] {
@@ -80,7 +89,7 @@ function flexible(current: string): Size[] {
     return [
         ...machine(m[2]).filter(x => !x.risk).map(x => ({ ...x, to: `${m[1]}_${x.to}` })),
         // Burstable servers have half the memory of an E size with as many cores.
-        ...small.slice(0, at + 1).reverse().map((to, i) => ({ to, halved: i + (/e/i.test(m[3]) ? 1 : 0), risk: BURSTABLE })),
+        ...small.slice(0, at + 1).reverse().map((to, i) => ({ to, halved: i + (/e/i.test(m[3]) ? 1 : 0), ...BURSTABLE })),
     ];
 }
 function appPlan(current: string): Size[] {
@@ -92,7 +101,7 @@ function appPlan(current: string): Size[] {
     return [0, 1, 2, 3].flatMap(halved => [
         ...(halved && n - halved >= (modern ? 0 : 1) ? [{ to: `${family}${n - halved}${version}`, halved }] : []),
         ...(old && n - halved >= 1 ? [{ to: `P${n - halved - 1}v3`, halved, what: 'Newer Premium v3 plan with more memory' }] : []),
-        ...(basic - halved >= 1 && basic - halved <= 3 ? [{ to: `B${basic - halved}`, halved, risk: 'Basic plan: no autoscaling and no deployment slots' }] : []),
+        ...(basic - halved >= 1 && basic - halved <= 3 ? [{ to: `B${basic - halved}`, halved, risk: 'Basic plan: no autoscaling and no deployment slots', loses: 'autoscaling and deployment slots' }] : []),
     ]);
 }
 /** Azure refuses a size that cannot hold the storage the code asks for. */
@@ -107,7 +116,7 @@ const sql: Lever = attrs => {
     if (!m) { return []; }
     const model = m[1].toUpperCase(), cores = Number(m[2]), fits = model === 'HS' || holds(gb, 1024);
     const out = fits ? halves(cores, oneOf(2, 4, 8, 16, 20, 40)).map(x => to(`${m[1]}_Gen5_${x.to}`, x.halved)) : [];
-    if (model === 'BC' && fits) { [{ to: cores, halved: 0 }, ...halves(cores, oneOf(2, 4, 8, 16, 20, 40))].forEach(x => out.push(to(`GP_Gen5_${x.to}`, x.halved, { risk: 'General Purpose: slower storage, a failover takes longer' }))); }
+    if (model === 'BC' && fits) { [{ to: cores, halved: 0 }, ...halves(cores, oneOf(2, 4, 8, 16, 20, 40))].forEach(x => out.push(to(`GP_Gen5_${x.to}`, x.halved, { risk: 'General Purpose: slower storage, a failover takes longer', loses: 'fast storage and failover', down: true }))); }
     if (model === 'GP' && holds(gb, 250) && !attrs.zone_redundant) {
         // Microsoft's rule for moving between the two: 100 DTU of the Standard tier is about one vCore.
         for (const [sku, dtus] of DTUS) {
@@ -124,7 +133,7 @@ const sql: Lever = attrs => {
 };
 const copies = (path: string): Lever => attrs => {
     const n = Number(known(read(attrs, path)));
-    return n > 1 && n <= 100 ? [...new Set([Math.ceil(n / 2), 1])].map(to => ({ sets: [{ path, to }], halved: Math.ceil(Math.log2(n / to)), risk: to === 1 ? 'One copy: it is down when that one fails or restarts' : 'Fewer copies to take over when one fails' })) : [];
+    return n > 1 && n <= 100 ? [...new Set([Math.ceil(n / 2), 1])].map(to => ({ sets: [{ path, to }], halved: Math.ceil(Math.log2(n / to)), risk: to === 1 ? 'One copy: it is down when that one fails or restarts' : 'Fewer copies to take over when one fails', loses: 'extra copies', down: true })) : [];
 };
 const scales = (attrs: Attrs, at = '') => ['auto_scaling_enabled', 'enable_auto_scaling'].some(k => word(attrs, at + k) === 'true');
 /** One container, with the memory halved along with the processor. */
@@ -135,7 +144,7 @@ const container = (at: string, least: number): Lever => attrs => {
         .map(x => ({ sets: [{ path: `${at}.cpu`, to: x.to }, { path: `${at}.memory`, to: /gi$/i.test(memory) ? `${gib / 2 ** x.halved}Gi` : gib / 2 ** x.halved }], halved: x.halved }));
 };
 const reaches = (type: RegExp, r: Resource, all: Map<string, Resource>) => [...all.values()].some(x => type.test(x.type) && x.refs.some(y => y.to === r.address));
-const slower = (path: string): Lever => sized(path, current => /^Premium_(LRS|ZRS)$/i.test(current) ? [{ to: current.replace(/^Premium/i, 'StandardSSD'), halved: 1, risk: 'Standard SSD: a slower disk of the same size' }] : []);
+const slower = (path: string): Lever => sized(path, current => /^Premium_(LRS|ZRS)$/i.test(current) ? [{ to: current.replace(/^Premium/i, 'StandardSSD'), halved: 1, risk: 'Standard SSD: a slower disk of the same size', loses: 'disk speed' }] : []);
 
 const LEVERS: [type: RegExp, ...levers: Lever[]][] = [
     [/^(linux|windows)_virtual_machine$/, sized('size', machine), slower('os_disk.storage_account_type')],
@@ -144,22 +153,22 @@ const LEVERS: [type: RegExp, ...levers: Lever[]][] = [
     [/^orchestrated_virtual_machine_scale_set$/, sized('sku_name', machine), copies('instances')],
     [/^virtual_machine_scale_set$/, sized('sku.name', machine), copies('sku.capacity')],
     [/^kubernetes_cluster$/, sized('default_node_pool.vm_size', machine), (a, r, all) => scales(a, 'default_node_pool.') ? [] : copies('default_node_pool.node_count')(a, r, all),
-        sized('sku_tier', tier => tier === 'Standard' ? [{ to: 'Free', halved: 0, risk: 'Free tier: no uptime guarantee for the control plane' }] : [])],
+        sized('sku_tier', tier => tier === 'Standard' ? [{ to: 'Free', halved: 0, risk: 'Free tier: no uptime guarantee for the control plane', loses: 'the uptime guarantee', down: true }] : [])],
     [/^kubernetes_cluster_node_pool$/, sized('vm_size', machine), (a, r, all) => scales(a) ? [] : copies('node_count')(a, r, all)],
     [/^service_plan$/, (a, r, all) => sized('sku_name', appPlan)(a, r, all).filter(o => !/^B/.test(o.sets[0].to) || !o.risk || ![...all.values()].some(x => /_slot$/.test(x.type)) && word(a, 'zone_balancing_enabled') !== 'true'), copies('worker_count')],
     [/^container_app$/, container('template.container', 0.25), a => Number(known(read(a, 'template.min_replicas'))) >= 1 && a.ingress
-        ? [{ sets: [{ path: 'template.min_replicas', to: 0 }], halved: 0, last: 10, risk: 'Stops when nobody uses it: the first visitor waits for the start, and busy seconds are billed on top' }] : []],
+        ? [{ sets: [{ path: 'template.min_replicas', to: 0 }], halved: 0, last: 10, risk: 'Stops when nobody uses it: the first visitor waits for the start, and busy seconds are billed on top', loses: 'an instant first answer', down: true }] : []],
     [/^container_group$/, container('container', 0.5)],
     [/^container_registry$/, (a, r, all) => !list(a.georeplications).length && !reaches(/private_endpoint$|_replication$/, r, all) && !a.network_rule_set && word(a, 'public_network_access_enabled') !== 'false'
-        ? sized('sku', sku => below(['Basic', 'Standard', 'Premium'], sku).map(x => ({ ...x, risk: sku === 'Premium' ? 'No private access, and less space included' : 'Less space included' })))(a, r, all) : []],
-    [/^(postgresql|mysql)_flexible_server$/, sized('sku_name', flexible), a => a.high_availability && !(a.high_availability instanceof Unknown) ? [{ sets: [{ path: 'high_availability', to: undefined }], halved: 0, risk: 'No standby server: the database is down when its server fails' }] : []],
+        ? sized('sku', sku => below(['Basic', 'Standard', 'Premium'], sku).map(x => ({ ...x, risk: sku === 'Premium' ? 'No private access, and less space included' : 'Less space included', loses: sku === 'Premium' ? 'private access' : 'included space' })))(a, r, all) : []],
+    [/^(postgresql|mysql)_flexible_server$/, sized('sku_name', flexible), a => a.high_availability && !(a.high_availability instanceof Unknown) ? [{ sets: [{ path: 'high_availability', to: undefined }], halved: 0, risk: 'No standby server: the database is down when its server fails', loses: 'the standby server', down: true }] : []],
     [/^mssql_database$/, sql],
     [/^mssql_managed_instance$/, sized('vcores', (n, a) => holds(a.storage_size_in_gb, 1024) ? halves(Number(n), oneOf(4, 8, 16, 32, 40)) : [])],
     // C0 is left out: Azure does not scale down to it.
     [/^redis_cache$/, sized('capacity', current => below(['1', '2', '3', '4', '5', '6'], current).map(x => ({ ...x, to: Number(x.to) }))),
-        sized('sku_name', tier => tier === 'Standard' ? [{ to: 'Basic', halved: 0, risk: 'No second copy: the cache is empty after a restart. Needs a new cache' }] : [])],
+        sized('sku_name', tier => tier === 'Standard' ? [{ to: 'Basic', halved: 0, risk: 'No second copy: the cache is empty after a restart. Needs a new cache', loses: 'the second copy of the cache', down: true }] : [])],
     [/^servicebus_namespace$/, sized('capacity', n => halves(Number(n), whole(1))), (a, r, all) => word(a, 'sku') === 'Premium' && !reaches(/private_endpoint$/, r, all) && !a.network_rule_set
-        ? [{ sets: [{ path: 'sku', to: 'Standard' }, { path: 'capacity', to: undefined }], halved: 2, risk: 'Standard tier: shared machines, messages up to 256 KB. Needs a new namespace' }] : []],
+        ? [{ sets: [{ path: 'sku', to: 'Standard' }, { path: 'capacity', to: undefined }], halved: 2, risk: 'Standard tier: shared machines, messages up to 256 KB. Needs a new namespace', loses: 'machines of your own' }] : []],
     [/^eventhub_namespace$/, sized('capacity', n => halves(Number(n), whole(1)))],
     [/^application_gateway$/, (a, r, all) => a.autoscale_configuration ? [] : copies('sku.capacity')(a, r, all)],
     [/^cosmosdb_/, sized('throughput', n => halves(Number(n), whole(400, 100))), sized('autoscale_settings.max_throughput', n => halves(Number(n), whole(1000, 1000)))],
@@ -167,22 +176,25 @@ const LEVERS: [type: RegExp, ...levers: Lever[]][] = [
     [/^managed_disk$/, slower('storage_account_type')],
 ];
 
-type Combined = Omit<Change, 'address' | 'saving'>;
+type Combined = Omit<Change, 'address' | 'saving' | 'byUse'>;
 export const apply = (attrs: Attrs, sets: Set[]) => sets.reduce((a, s) => write(a, s.path.split('.'), s.to), attrs);
+export const resized = (r: Resource, change?: { sets: Set[] }): Resource => change ? { ...r, instances: r.instances.map(i => ({ ...i, attrs: apply(i.attrs, change.sets) })) } : r;
+const CAPACITY = ['About the same capacity', 'About half the capacity', 'About a quarter of the capacity', 'About an eighth of the capacity', 'About 1/16 of the capacity'];
+export const capacity = (change: Change) => CAPACITY[change.halved] ?? 'A small part of the capacity';
 const loss = (o: Combined) => o.halved ** 2 + 2 * o.risks.length + o.last;
 
 /** Every combination of what can change about a resource. */
-function options(r: Resource, all: Map<string, Resource>): Combined[] {
+function options(r: Resource, all: Map<string, Resource>, up = false): Combined[] {
     const [, ...levers] = LEVERS.find(([type]) => type.test(r.type.replace(/^azurerm_/, ''))) ?? [/$/];
-    const each = r.instances.map(i => levers.map(lever => lever(i.attrs, r, all)));
+    const each = r.instances.map(i => levers.map(lever => lever(i.attrs, r, all).filter(o => !(up && o.down))));
     // shortcut: copies made with for_each in different sizes are left alone, until a change can name one copy.
     if (!each.length || new Set(each.map(x => JSON.stringify(x))).size > 1) { return []; }
     const { attrs } = r.instances[0];
-    let out: Combined[] = [{ sets: [], halved: 0, what: [], risks: [], last: 0 }];
+    let out: Combined[] = [{ sets: [], halved: 0, what: [], risks: [], loses: [], last: 0 }];
     for (const found of each[0]) {
         out = out.flatMap(o => [o, ...found.map(x => ({
             sets: [...o.sets.filter(s => !x.sets.some(y => y.path === s.path)), ...x.sets.map(s => ({ ...s, from: known(read(attrs, s.path)) }))],
-            halved: o.halved + x.halved, what: [...o.what, ...(x.what ? [x.what] : [])], risks: [...o.risks, ...(x.risk ? [x.risk] : [])], last: o.last + (x.last ?? 0)
+            halved: o.halved + x.halved, what: [...o.what, ...(x.what ? [x.what] : [])], risks: [...o.risks, ...(x.risk ? [x.risk] : [])], loses: [...o.loses, ...(x.loses ? [x.loses] : [])], last: o.last + (x.last ?? 0)
         }))]);
     }
     // A burstable server cannot have a standby.
@@ -190,8 +202,8 @@ function options(r: Resource, all: Map<string, Resource>): Combined[] {
 }
 
 interface Best { cost: number; change?: Change; rest?: Best }
-/** The cheapest set of changes for each amount of loss. Halving one thing twice counts as four halvings, so cuts are spread out. */
-function search(start: number, choices: Change[][], budget: number): { chosen: Best; fits: boolean } {
+/** The cheapest set of changes for each amount of loss, least loss first. Halving one thing twice counts as four halvings, so cuts are spread out. */
+function search(start: number, choices: Change[][]): Best[] {
     let best: (Best | undefined)[] = [{ cost: start }];
     for (const changes of choices) {
         const next = [...best];
@@ -203,9 +215,23 @@ function search(start: number, choices: Change[][], budget: number): { chosen: B
         }
         best = next;
     }
-    const plans = best.filter((b): b is Best => !!b);
-    const enough = plans.find(b => b.cost <= budget + 0.005);
-    return { chosen: enough ?? plans.reduce((a, b) => b.cost < a.cost - 0.005 ? b : a), fits: !!enough };
+    return best.filter((b): b is Best => !!b);
+}
+const cheapestOf = (plans: Best[]) => plans.reduce((a, b) => b.cost < a.cost - 0.005 ? b : a);
+
+const leftOf = (estimate: Estimate, changes: Change[]) => [...estimate.resources.values()].map(c => ({ address: c.address, monthly: c.monthly - (changes.find(x => x.address === c.address)?.saving ?? 0) }))
+    .filter(x => x.monthly >= 0.005).sort((a, b) => b.monthly - a.monthly);
+
+/** Adds the sizes of now with a reservation. Their prices come later than the plan, and never from the built-in list. */
+export function withReserved(plan: Plan, estimate: Estimate, offers: Reserved[]): Plan {
+    const setups = offers.map(({ years, monthly, resources }): Setup => {
+        const changes = [...resources].map(([address, after]): Change => ({
+            address, sets: [], halved: 0, what: [`The same size, reserved for ${term(years)}`], last: 0, saving: estimate.resources.get(address)!.monthly - after, byUse: false, term: years,
+            risks: [`You commit to ${term(years)}: Microsoft limits what you can return or exchange`], loses: [`the freedom to stop or resize for ${term(years)}`],
+        })).sort((a, b) => b.saving - a.saving);
+        return { id: `reserved${years}`, after: monthly, fits: monthly <= plan.budget + 0.005, changes, left: leftOf(estimate, changes) };
+    });
+    return { ...plan, setups: [...plan.setups, ...setups].sort((a, b) => b.after - a.after) };
 }
 
 export async function fit(project: Project, estimate: Estimate, wish: Budget, snapshotFile: string, usage: Usage = {}, defaultRegion = ''): Promise<Plan> {
@@ -219,26 +245,31 @@ export async function fit(project: Project, estimate: Estimate, wish: Budget, sn
     for (const r of project.resources) {
         const now = estimate.resources.get(r.address);
         if (now?.status !== 'priced' || !now.monthly || wish.keep.includes(r.address)) { continue; }
-        const found = options(r, all);
+        const found = options(r, all, wish.up);
         const offline = found.length ? await price(r, all, book, usage, home) : undefined;
         if (offline?.status !== 'priced' || !offline.monthly) { continue; }
         // Of all options that lose the same, only the cheapest matters.
         const cheapest = new Map<string, Change>();
         for (const o of found) {
-            const cost = await price({ ...r, instances: r.instances.map(i => ({ ...i, attrs: apply(i.attrs, o.sets) })) }, all, book, usage, home);
+            const cost = await price(resized(r, o), all, book, usage, home);
             // The built-in list gives the ratio; the price of today gives the amount.
             const saving = now.monthly * (1 - cost.monthly / offline.monthly), key = `${loss(o)}|${o.halved}|${o.risks.length}`;
             if (!/^(priced|usage|free)$/.test(cost.status) || saving < 0.005 || saving <= (cheapest.get(key)?.saving ?? 0) + 0.005) { continue; }
-            cheapest.set(key, { ...o, address: r.address, saving });
+            cheapest.set(key, { ...o, address: r.address, saving, byUse: cost.status === 'usage' });
         }
         if (cheapest.size) { choices.push([...cheapest.values()]); }
         if (cheapest.size && !book.bundled(regionOf(r, r.instances[0].attrs, all) ?? home)) { approximate = true; }
     }
-    const modest = search(estimate.monthly, choices.map(c => c.filter(x => !x.risks.length && x.halved <= MODEST)), budget);
-    const { chosen, fits } = modest.fits ? modest : search(estimate.monthly, choices, budget);
-    const changes: Change[] = [];
-    for (let at: Best | undefined = chosen; at; at = at.rest) { if (at.change) { changes.push(at.change); } }
-    const left = [...estimate.resources.values()].map(c => ({ address: c.address, monthly: c.monthly - (changes.find(x => x.address === c.address)?.saving ?? 0) }))
-        .filter(x => x.monthly >= 0.005).sort((a, b) => b.monthly - a.monthly);
-    return { budget, before: estimate.monthly, after: chosen.cost, fits, changes: changes.sort((a, b) => b.saving - a.saving), left, asOf: book.date, approximate };
+    const fits = (b: Best) => b.cost <= budget + 0.005;
+    const sizes = search(estimate.monthly, choices.map(c => c.filter(x => !x.risks.length && x.halved <= MODEST))), cuts = search(estimate.monthly, choices);
+    const setup = (id: Setup['id'], best: Best): Setup => {
+        const changes: Change[] = [];
+        for (let at: Best | undefined = best; at; at = at.rest) { if (at.change) { changes.push(at.change); } }
+        return { id, after: best.cost, fits: fits(best), changes: changes.sort((a, b) => b.saving - a.saving), left: leftOf(estimate, changes) };
+    };
+    const chosen = setup('budget', sizes.find(fits) ?? cuts.find(fits) ?? cheapestOf(cuts));
+    const setups = [setup('now', { cost: estimate.monthly }), chosen, setup('same', sizes[0]), setup('sizes', cheapestOf(sizes)), setup('cheapest', cheapestOf(cuts))]
+        // Two setups with the same price are the same choice; the first name fits best.
+        .filter((s, i, every) => every.findIndex(x => Math.abs(x.after - s.after) < 0.005) === i).sort((a, b) => b.after - a.after);
+    return { ...chosen, budget, before: estimate.monthly, asOf: book.date, approximate, setups };
 }

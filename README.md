@@ -72,8 +72,8 @@ No project at hand? Open [`example/`](example/), the shop in the picture.
 - **Prices**: every resource shows its price per month and its share of the total. Click it to see
   each line, for example `3 × €0.2097 per hour × 730 hours`.
 - **Currency**: 21 currencies, in the panel and in the side view, at Microsoft's own rate.
-- **Budget**: fill in what you want to spend per month and get the infrastructure that fits in
-  it, written as Terraform or Bicep, with what each change saves and costs you. See [Budget](#budget).
+- **Budget**: fill in what you want to spend per month and choose between setups, from what you have
+  now to the cheapest. The map shows the one you pick, and you get it as Terraform or Bicep. See [Budget](#budget).
 - **What your change costs**: "+€34.00 since your last commit", with every resource that was added,
   removed or changed. It asks the git on your computer, and changes nothing in your repository.
 - **Prices in the code**: above each resource in the editor. Click one to see it on the map. Switch
@@ -137,13 +137,26 @@ priced as East US, with a note.
 ## Budget
 
 <p align="center">
-  <img src="docs/images/budget.png" width="380" alt="A budget of 50 euro: the Terraform for a small API that costs 41 euro in place of 417">
+  <img src="docs/images/budget.png" width="820" alt="A budget of 60 euro: seven setups to choose from, and the map with the one that costs 56 euro in place of 417">
 </p>
 
-Open the **Budget** tab and fill in an amount per month. You get your infrastructure
-for that budget as Terraform or Bicep: every resource that costs money, with only the lines that decide its
-price, the new values in colour and the old ones behind them. **Copy the code** takes it along. Below it
-is what each change saves and what it costs you in return. It works in two steps:
+Open the **Budget** tab and fill in an amount per month. You get a list of setups to choose from, each with
+its price, its sizes and what you lose:
+
+- what you have now
+- the same sizes, reserved for 1 or 3 years
+- the same capacity for less
+- smaller sizes only
+- the best for your budget
+- the cheapest one found
+
+Pick one and the map shows it, with the old and the new size, the new price in green and the old price
+struck through. **Back to what you have now** brings your own infrastructure back. **Save PNG** and
+**Save SVG** save the setup on the map; the picture made when you save a file is always your own code.
+
+Below the list is what each change saves and what it costs you in return, then the code of that setup as
+Terraform or Bicep: every resource that costs money, with only the lines that decide its price, the new
+values in colour and the old ones behind them. The best for your budget is found in two steps:
 
 1. **Sizes only.** Of all combinations that fit, the one that cuts the least capacity, and never below a
    quarter of what you wrote. Sizes with the same capacity for less money come along.
@@ -157,15 +170,18 @@ If nothing fits, it shows the cheapest setup it found and what still costs the m
   Hubs, container registries, Application Gateway and the type of Premium disks. SQL databases can
   move from vCores to DTUs, by Microsoft's rule that 100 DTUs are about one vCore.
 - **What it never cuts**: firewalls, the web application firewall and the space for your data.
+- **Must stay up**: tick it and standby servers, extra copies and uptime guarantees are never cut either.
 - **Keep as it is** leaves a resource alone, and the rest is worked out again.
-- **Put the changes in my files** (Terraform) fills the new values in and shows the old and the new code.
-  Save to keep them, or undo them. Where the size comes from a variable, or from a module that is used
-  more than once, it tells you to change it there.
-- **Bicep** gets the code to copy. **ARM templates** get the plan as a list of changes, without code.
+- **Put the changes in my files** (Terraform and Bicep) fills the new values in and shows the old and the new code.
+  Save to keep them, or undo them. Where the size comes from a variable or a parameter, or from a module
+  that is used more than once, it tells you to change it there. **ARM templates** get the plan as a list of
+  changes, without code.
+- **Reservations** are bought in the Azure portal, so they change nothing in your files. Their prices are
+  Microsoft's prices of today, and are not there when live prices are off.
 - **A warning when you save**, once, when a change takes the project over its budget.
-- **It only suggests.** Nothing in your files changes until you press that button. The code does not say how busy a resource is, so look
-  at its CPU and memory use before you make it smaller.
-- **It stays on your computer.** The plan uses the built-in price list and makes no requests. The budget
+- **It only suggests.** Nothing in your files changes until you press that button. The code does not say how
+  busy a resource is, so look at its CPU and memory use before you make it smaller.
+- **It stays on your computer.** The plan is made with the built-in price list, and your budget is in no request. The budget
   is kept in the local storage of VS Code, not in the settings, so it is not synced and not committed.
   Each `.tfvars` or parameter file has its own.
 

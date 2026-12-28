@@ -1,5 +1,5 @@
 /** Reads Bicep: text -> tokens -> declarations. The values are worked out in deployment.ts. */
-import { Expr, show } from './hcl';
+import { Expr, Span, show } from './hcl';
 import { Loop, Template, call, emptyTemplate, literal } from './template';
 
 interface Token { k: 'id' | 'num' | 'str' | 'op' | 'nl' | 'eof'; s: string; parts?: (string | Expr)[]; line: number; at: number; end: number }
@@ -91,6 +91,8 @@ class Parser {
     private toks: Token[];
     private p = 0;
     readonly out: Template;
+    /** Where every value and every key is in the text. */
+    readonly spans = new Map<Expr, Span>();
     private inside?: string;
     private readonly nullable = new Set<string>();
 
@@ -234,6 +236,12 @@ class Parser {
     private valued(): Expr { this.skip(); return this.expr(); }
 
     expr(): Expr {
+        const from = this.cur.at, e = this.choice();
+        this.spans.set(e, { from, to: this.toks[this.p - 1].end });
+        return e;
+    }
+
+    private choice(): Expr {
         const start = this.cur;
         const lambda = this.lambda();
         if (lambda) { return lambda; }
@@ -355,7 +363,8 @@ class Parser {
             if (this.is('@')) { this.decorators(); }
             if (this.is('resource') && this.toks[this.p + 1].k === 'id') { this.p++; this.resource(); continue; }
             if (this.take('...')) { groups.push({ t: 'obj', items }, this.expr()); items = []; continue; }
-            const key: Expr = this.cur.k === 'str' ? this.primary() : literal(this.name());
+            const { at, end } = this.cur, key: Expr = this.cur.k === 'str' ? this.primary() : literal(this.name());
+            this.spans.set(key, { from: at, to: end });
             this.need(':'); this.skip();
             items.push([key, this.expr()]);
         }
@@ -366,3 +375,4 @@ const isSpread = (e: Expr): e is Extract<Expr, { t: 'call' }> => e.t === 'call' 
 
 /** Also reads a .bicepparam file, which is a Bicep file with only values. */
 export const parseBicep = (src: string, file: string): Template => new Parser(src, file).file().out;
+export const locateBicep = (src: string): { out: Template; spans: Map<Expr, Span> } => new Parser(src, '').file();

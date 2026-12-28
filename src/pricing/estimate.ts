@@ -200,6 +200,8 @@ function charge(tiers: PriceRow[], quantity: number, running: boolean): number {
 /** What the same resources cost per month with a reservation, for those that can be reserved. */
 export interface Reserved { years: 1 | 3; monthly: number; resources: Map<string, number> }
 
+export const term = (years: number) => years === 1 ? '1 year' : `${years} years`;
+
 /** One vCore is "1 vCore" when paid by the hour and "vCore" when reserved. */
 const unnumbered = (sku: string) => sku.replace(/^1 (?=vCore)| ZR(?= Zone)/g, '');
 

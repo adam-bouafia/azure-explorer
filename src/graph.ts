@@ -1,6 +1,7 @@
 /** Turns a Terraform project into what the map shows: boxes, things in them, and lines between them. */
 import { Project, Resource, known, list } from './terraform';
-import { Estimate, Status } from './pricing/estimate';
+import { Estimate, Status, term } from './pricing/estimate';
+import { Change, capacity, resized } from './pricing/budget';
 import { Finding, SEVERITIES, Severity } from './security';
 import { iconName, typeLabel } from './icons';
 
@@ -14,6 +15,10 @@ export interface Node {
     countUnknown: boolean;
     fact?: string;
     monthly: number;
+    /** What it costs now, when the map shows a setup that changes it. */
+    was?: number;
+    /** Its size now, when that setup has another. */
+    sizeWas?: string;
     status?: Status;
     severity?: Severity;
     findingCount: number;
@@ -23,7 +28,7 @@ export interface Node {
 export interface Group { id: string; kind: 'resourceGroup' | 'network' | 'subnet'; title: string; detail?: string; groups: Group[]; nodes: Node[] }
 export interface Edge { from: string; to: string; label: string }
 export interface Graph { root: Group; edges: Edge[]; hidden: string[] }
-interface GraphOptions { exclude: string[]; showSku: boolean; showAddresses: boolean; showLines: boolean; showCost: boolean; threshold: Severity | 'none' }
+interface GraphOptions { exclude: string[]; showSku: boolean; showAddresses: boolean; showLines: boolean; showCost: boolean; threshold: Severity | 'none'; changes?: Change[] }
 
 const RG = 'azurerm_resource_group', VNET = 'azurerm_virtual_network', SUBNET = 'azurerm_subnet';
 const GROUPS = new Set([RG, VNET, SUBNET]);
@@ -50,6 +55,8 @@ export function facts(r: Resource): [string, string][] {
     const redis = text(known(a.family)) && text(known(a.capacity));
     add('Size', a.vm_size ?? a.size ?? a.sku_name, redis ? `${a.family}${a.capacity}` : undefined);
     if (pool) { add('Nodes', known(pool.node_count) > 1 ? `${pool.node_count} x` : undefined, pool.vm_size); }
+    const containers = list(known(list(known(a.template))[0]?.container ?? a.container)), cpu = text(known(containers[0]?.cpu)), memory = text(known(containers[0]?.memory));
+    if (containers.length === 1 && cpu && memory) { add('Size', `${cpu} vCPU, ${/i$/.test(memory) ? memory.replace(/(\d)([A-Z])/, '$1 $2') : `${memory} GB`}`); }
     if (known(a.account_replication_type)) { add('Storage', a.account_tier, a.account_replication_type); }
     if (known(a.disk_size_gb)) { add('Disk', `${a.disk_size_gb} GB`, storage[0]); }
     add('Addresses', known(a.address_space) ?? known(a.address_prefixes) ?? known(a.address_prefix));
@@ -57,6 +64,14 @@ export function facts(r: Resource): [string, string][] {
     add('Instances', a.instances ?? a.worker_count);
     add('Region', a.location);
     return out;
+}
+
+const sizeOf = (r: Resource) => facts(r).find(f => f[0] !== 'Region' && f[0] !== 'Addresses')?.[1];
+/** The size after a change; when the size stays, what the change does in a few words. */
+export function sizeWith(r: Resource, change?: Change): string | undefined {
+    if (change?.term) { return `Reserved for ${term(change.term)}`; }
+    const now = sizeOf(r), to = sizeOf(resized(r, change));
+    return !change || to && to !== now ? to : !change.halved && change.risks[0]?.split(':')[0] || capacity(change);
 }
 
 export function buildGraph(project: Project, estimate: Estimate | undefined, findings: Finding[], options: GraphOptions): Graph {
@@ -163,11 +178,12 @@ export function buildGraph(project: Project, estimate: Estimate | undefined, fin
     for (const r of visible) {
         if (GROUPS.has(r.type) || GLUE.test(r.type) || owner(r.address) !== r.address) { continue; }
         const own = perAddress.get(r.address) ?? [];
+        const change = options.changes?.find(c => c.address === r.address);
         const node: Node = {
             id: r.address, name: nameOf(r), typeLabel: typeLabel(r.type), icon: iconName(r.type),
             count: r.instances.length, countUnknown: r.countUnknown,
-            fact: options.showSku ? facts(r).find(f => f[0] !== 'Region' && f[0] !== 'Addresses')?.[1] : undefined,
-            monthly: cost(r)?.monthly ?? 0, status: options.showCost ? cost(r)?.status : undefined,
+            fact: change || options.showSku ? sizeWith(r, change) : undefined,
+            monthly: (cost(r)?.monthly ?? 0) - (change?.saving ?? 0), was: change && cost(r)?.monthly, sizeWas: change && sizeOf(resized(r, change)) !== sizeOf(r) ? sizeOf(r) : undefined, status: !options.showCost ? undefined : change?.byUse ? 'usage' : cost(r)?.status,
             severity: SEVERITIES.find(s => own.some(f => f.severity === s)), findingCount: own.length, parts: []
         };
         nodes.set(r.address, node);

@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const send = (type, more) => vscode.postMessage({ type, ...more });
   const SERIOUS = ['critical', 'high'];
-  let view, picked = '', at = { x: 0, y: 0, k: 1 }, size = { w: 1, h: 1 }, touched = false;
+  let view, picked = '', chosen = 'now', codeOpen = false, at = { x: 0, y: 0, k: 1 }, size = { w: 1, h: 1 }, touched = false;
 
   /** el('p.note', 'text') or el('div', {onclick}, child, child) */
   function el(spec, ...parts) {
@@ -63,7 +63,8 @@
   $('map').addEventListener('click', e => {
     if (justDragged) return;
     const hit = e.target.closest('.node, .group');
-    pick(hit ? hit.dataset.id : '');
+    // The costs are those of the code. They would contradict a map with another setup.
+    pick(hit ? hit.dataset.id : '', suggested() ? '' : 'cost');
   });
   $('map').addEventListener('dblclick', e => {
     const r = resource(e.target.closest('.node, .group')?.dataset.id);
@@ -74,9 +75,10 @@
   // Selection: one thing at a time, the same on the map and in the ledger
 
   const resource = id => view?.resources.find(r => r.id === id);
+  const suggested = () => !!view?.plan?.setups.length && view.plan.chosen !== 'now' && view.plan.changes.length > 0;
   function pick(id, tab = 'cost') {
     picked = id;
-    if (id) showTab(tab);
+    if (id && tab) showTab(tab);
     drawLedger();
     mark();
     if (id) $('cost').querySelector('[aria-expanded=true]')?.scrollIntoView({ block: 'nearest' });
@@ -168,28 +170,37 @@
     if (view.total === undefined) parts.push(el('p', 'Prices are switched off or still on their way.'));
     else if (!plan) parts.push(el('p', 'Fill in what you want to spend. You get a setup that fits in it, with what each change saves and what you give up.'));
     else {
-      parts.push(el(`p.verdict${plan.fits ? '' : '.serious'}`, plan.verdict));
-      if (plan.code.length) {
-        const copy = el('button.link', { onclick: () => { send('copy', { text: `${plan.code.map(l => l.text).join('\n')}\n` }); copy.textContent = 'Copied'; } }, 'Copy the code');
-        const apply = view.language === 'terraform' && plan.changes.length > 0 && el('button', { onclick: () => send('apply') }, 'Put the changes in my files');
-        parts.push(el('h2', plan.fits ? `Your infrastructure for ${plan.budget}` : 'The cheapest infrastructure found'), el('p.note', 'Every resource that costs money, with only the lines that decide the price. Lines in colour are new.'),
-          el('pre', { id: 'code', tabindex: 0, 'aria-label': 'Suggested code' }, plan.code.map(l => el(`span${l.kind && `.${l.kind}`}`, l.text || '\n'))), apply && el('p', apply), apply && el('p.note', 'Shows the old and the new code. Save to keep the changes, or undo them.'), copy);
-      }
+      parts.push(el(`p.verdict${plan.setups.some(s => s.fits) ? '' : '.serious'}`, plan.verdict));
+      if (plan.setups.length > 1) parts.push(el('fieldset', { id: 'setups' }, el('legend', 'Pick a setup to see it on the map'), plan.setups.map(s => el('label.setup',
+        el('input', { type: 'radio', name: 'setup', value: s.id, ...(s.id === plan.chosen && { checked: '' }), onchange: () => send('setup', { id: s.id }) }),
+        el('span', s.name), el('span.amount', s.amount), el(`small${s.fits ? '.fits' : ''}`, s.room), s.loses && el(`small${s.loses.startsWith('You') ? '.minor' : ''}`, s.loses),
+        s.sizes.map(x => el('small', `${x.name}: `, x.changed ? el('b', x.size) : x.size)), s.more > 0 && el('small', `and ${s.more} more, see the code`)))));
+      const inCode = plan.changes.some(c => c.sets.length), reserving = plan.changes.length > 0 && !inCode;
       if (plan.changes.length) parts.push(el('h2', 'What changes'), el('table.receipt', el('tbody', el('tr', el('td', 'Now'), el('td', plan.now)),
-        plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), keep(c, true)), el('td', `−${c.saving}`)))),
-        el('tfoot', el('tr', el('td', 'With these changes'), el('td', plan.after)), el('tr', el('td', 'Budget'), el('td', plan.budget)))));
+        plan.changes.map(c => el('tr', el('td', codeLink(resource(c.id), c.name), c.sets.map(s => el('small', s.path && `${s.path}: `, el('s', s.from), ' ', el('b', s.to))), el('small', `${c.what}.`), c.risks.map(risk => el('small.minor', `${risk}.`)), inCode && keep(c, true)), el('td', `−${c.saving}`)))),
+        el('tfoot', el('tr', el('td', 'With these changes'), el('td', plan.after)), el('tr', el('td', 'Budget'), el('td', plan.budget)))),
+        inCode && view.language !== 'arm' && [el('p', el('button', { onclick: () => send('apply') }, 'Put the changes in my files')), el('p.note', 'Shows the old and the new code. Save to keep the changes, or undo them.')],
+        reserving && el('p.note', 'You reserve in the Azure portal, under Reservations. Your code stays the same.'));
       if (plan.left.length) parts.push(el('h2', 'What costs the most after that'), el('p.note', 'For less than this, one of these has to go or be replaced by another service.'),
         el('table.receipt', el('tbody', plan.left.map(r => el('tr', el('td', codeLink(resource(r.id), r.name)), el('td', r.amount))))));
+      if (plan.code.length) {
+        const copy = el('button.link', { onclick: () => { send('copy', { text: `${plan.code.map(l => l.text).join('\n')}\n` }); copy.textContent = 'Copied'; } }, 'Copy the code');
+        parts.push(el('details', { ontoggle: e => { codeOpen = e.target.open; }, ...(codeOpen && { open: '' }) }, el('summary', `The code: ${plan.setups.find(s => s.id === plan.chosen).name.toLowerCase()}`),
+          el('p.note', `Every resource that costs money, with only the lines that decide the price.${inCode ? ' Lines in colour are new.' : ''}`),
+          el('pre', { id: 'code', tabindex: 0, 'aria-label': 'Suggested code' }, plan.code.map(l => el(`span${l.kind && `.${l.kind}`}`, l.text || '\n'))), copy));
+      }
       const risky = plan.changes.some(c => c.risks.length);
-      parts.push(risky && el('p.note', 'Smaller sizes alone do not reach this budget, so some changes also give something up. They say what, in colour.'),
-        el('p.note', 'The code does not say how busy a resource is. Look at its CPU and memory use in Azure before you make it smaller.'),
-        el('p.note', risky ? 'Firewalls and the space for your data are never cut.' : 'Only sizes change. The number of copies, high availability and firewalls stay as you wrote them, and the space for your data never gets smaller.'),
+      parts.push(risky && inCode && el('p.note', `${plan.chosen === 'budget' ? 'Smaller sizes alone do not reach this budget, so some' : 'Some'} changes also give something up. They say what, in colour.`),
+        !reserving && el('p.note', 'The code does not say how busy a resource is. Look at its CPU and memory use in Azure before you make it smaller.'),
+        inCode && el('p.note', risky ? 'Firewalls and the space for your data are never cut.' : 'Only sizes change. The number of copies, high availability and firewalls stay as you wrote them, and the space for your data never gets smaller.'),
         plan.notCounted > 0 && el('p.note.minor', `${plan.notCounted === 1 ? 'One resource is' : `${plan.notCounted} resources are`} billed by use or without a price, and not fully in these amounts. See Costs.`),
-        plan.approximate && el('p.note.minor', 'The built-in price list does not have your region. Savings follow East US, and a size may not be sold in your region.'),
-        el('p.note', `Worked out on this computer with the price list of ${plan.asOf}. Your budget is not sent anywhere.`));
+        plan.approximate && !reserving && el('p.note.minor', 'The built-in price list does not have your region. Savings follow East US, and a size may not be sold in your region.'),
+        el('p.note', `${reserving ? 'Reserved prices come from Microsoft, and are those of today.' : `Worked out on this computer with the price list of ${plan.asOf}.`} Your budget is not sent anywhere.`));
     }
     if (kept.length) parts.push(el('h2', 'Kept as they are'), el('ul.plain', kept.map(r => el('li', `${r.name} `, keep(r, false)))));
-    $('plan').replaceChildren(...parts.filter(Boolean));
+    const onSetup = document.activeElement?.name === 'setup';
+    $('plan').replaceChildren(...parts.flat().filter(Boolean));
+    if (onSetup) $('plan').querySelector('[name=setup]:checked')?.focus();
   }
   function drawProject() {
     const parts = [];
@@ -238,6 +249,7 @@
   $('currency').onchange = e => send('setting', { key: 'cost.currency', value: e.target.value });
   $('amount').oninput = e => { e.target.dataset.typing = 1; };
   $('amount').onchange = e => { delete e.target.dataset.typing; send('budget', { amount: e.target.value || 0 }); };
+  $('up').onchange = e => send('up', { on: e.target.checked });
   $('varfile').onchange = e => send('varFile', { file: e.target.value });
   addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('search').value = ''; pick(''); return; }
@@ -251,9 +263,12 @@
 
   addEventListener('message', ({ data }) => {
     if (data.type !== 'show') return;
-    const first = view?.title !== data.view.title;
+    const first = view?.title !== data.view.title, other = !!data.view.plan && data.view.plan.chosen !== chosen;
+    if (other) chosen = data.view.plan.chosen;
     view = data.view;
-    if (first) { picked = ''; $('search').value = ''; }
+    $('up').checked = data.up;
+    if (first || other) picked = '';
+    if (first) $('search').value = '';
     document.documentElement.className = data.dark ? 'dark' : 'light';
     $('theme').textContent = data.dark ? 'Light' : 'Dark';
     $('theme').title = `Switch the map and this panel to ${data.dark ? 'light' : 'dark'}`;
@@ -263,9 +278,9 @@
     const resized = next.w !== size.w || next.h !== size.h;
     size = next;
     for (const n of document.querySelectorAll('.node')) {
-      const r = resource(n.dataset.id);
+      const r = resource(n.dataset.id), change = view.plan?.changes.find(c => c.id === n.dataset.id);
       n.setAttribute('tabindex', 0); n.setAttribute('role', 'button');
-      n.setAttribute('aria-label', r ? [r.name, r.type, r.amount && `${r.amount} per month`].filter(Boolean).join(', ') : n.dataset.id);
+      n.setAttribute('aria-label', r ? [r.name, r.type, r.amount && `${r.amount} per month`, change && `${change.saving} less in this setup`].filter(Boolean).join(', ') : n.dataset.id);
     }
     $('total').replaceChildren(...(view.total ? [view.total, el('small', ` per month${view.plan ? `, budget ${view.plan.budget}` : ''}`)] : [data.pricing ? 'Fetching prices' : view.title]));
     $('summary').textContent = view.summary ?? '';
@@ -274,6 +289,11 @@
     $('currency').replaceChildren(...data.currencies.map(c => el('option', { value: c.value, ...(c.value === data.currency && { selected: '' }) }, `${c.value} ${c.label}`)));
     $('vars').hidden = !view.varFiles.length;
     $('varfile').replaceChildren(...['', ...view.varFiles].map(f => el('option', { value: f, ...(f === view.varFile && { selected: '' }) }, f || 'defaults')));
+    $('shown').hidden = !suggested();
+    if (suggested()) {
+      const { name, amount } = view.plan.setups.find(s => s.id === view.plan.chosen);
+      $('shown').replaceChildren(el('span', 'On the map: ', el('b', name), `, ${amount} per month in place of ${view.plan.now}.`), el('button.link', { onclick: () => send('setup', { id: 'now' }) }, 'Back to what you have now'));
+    }
     $('problems').hidden = !view.problems.length;
     $('problems').replaceChildren(el('p', 'Some files could not be read, so the map and the total are incomplete.'),
       ...view.problems.map(p => codeLink({ file: p.file, line: Number(/^Line (\d+)/.exec(p.message)?.[1] ?? 1) }, `${p.file}: ${p.message}`)));
@@ -282,6 +302,7 @@
     $('empty').textContent = view.problems.length ? 'Nothing to draw until the files above can be read.' : 'No Azure resources in this folder. Add an azurerm resource and save, and it shows up here.';
     drawLedger(); drawBudget(data.currency); drawProject(); mark();
     if (first || resized && !touched) fitAll();
+    if (other) $('plan').querySelector('[name=setup]:checked')?.parentElement.scrollIntoView({ block: 'nearest' });
     if (data.pick) pick(data.pick);
     if (data.tab) showTab(data.tab);
   });

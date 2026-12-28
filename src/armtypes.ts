@@ -113,7 +113,7 @@ const TYPES: Record<string, Mapping> = {
     'containerregistry/registries/replications': 'container_registry_replication',
     'app/managedenvironments': p => ({ type: 'container_app_environment', workload_profile: each(p('properties.workloadProfiles'), w => ({ workload_profile_type: w('workloadProfileType'), minimum_count: w('minimumCount') })) }),
     'app/containerapps': p => ({
-        type: 'container_app',
+        type: 'container_app', ingress: p('properties.configuration.ingress'),
         template: { min_replicas: p('properties.template.scale.minReplicas'), container: each(p('properties.template.containers'), c => ({ cpu: c('resources.cpu'), memory: c('resources.memory') })) },
     }),
 

@@ -2,6 +2,24 @@
 
 All notable changes to Azure Explorer will be documented in this file.
 
+## [0.7.0] - 2026-12-28
+
+### Added
+- Setups to choose from in the Budget tab: what you have now, the same sizes reserved for 1 or 3 years,
+  the same capacity for less, smaller sizes only, the best for your budget and the cheapest one found. Each
+  has its price, its sizes and what you lose
+- The map shows the setup you pick, with the old and the new size, and the old price struck through. One
+  click brings back what you have now
+- "Must stay up": standby servers, extra copies and uptime guarantees are never cut
+- "Put the changes in my files" works for Bicep too
+- The processor and memory of a container on the map
+
+### Changed
+- In the Budget tab, what changes comes first and the code is folded below it
+
+### Fixed
+- Container apps in Bicep and ARM files can be suggested to stop when nobody uses them, as in Terraform
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

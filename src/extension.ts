@@ -8,7 +8,7 @@ import { atLastCommit } from './git';
 import { edits } from './edit';
 import { lenses } from './lens';
 import { Difference, Estimate, Reserved, Usage, difference, estimate, reserved } from './pricing/estimate';
-import { Budget, Plan, fit } from './pricing/budget';
+import { Budget, Plan, choose, fit, withReserved } from './pricing/budget';
 import { Finding, SEVERITIES, Severity, findings } from './security';
 import { buildGraph } from './graph';
 import { layout } from './layout';
@@ -124,6 +124,8 @@ class Explorer implements vscode.CodeLensProvider {
     private model?: Model;
     private ready = false;
     private start: Start = {};
+    /** The setup on the map: what there is now, or one of the plan. */
+    private setup = 'now';
     /** Worked out once per project, until a file or a setting changes. */
     private readonly models = new Map<string, Promise<Model>>();
     private readonly roots = new Map<string, string | undefined>();
@@ -152,7 +154,7 @@ class Explorer implements vscode.CodeLensProvider {
 
     async open(dir: string, reveal = true, start: Start = {}) {
         this.start = start;
-        if (this.dir !== dir) { this.model = undefined; }
+        if (this.dir !== dir) { this.model = undefined; this.setup = 'now'; }
         this.dir = dir;
         if (this.panel) { if (reveal) { this.panel.reveal(); } } else { this.createPanel(); }
         this.panel!.title = `${path.basename(dir)} on Azure`;
@@ -180,7 +182,7 @@ class Explorer implements vscode.CodeLensProvider {
         if (!model.estimate) { return; }
         const [since, terms] = await Promise.all([this.since(model, dir), reserved(model.estimate, this.prices()).catch(() => [])]);
         if (turn !== this.turn || !since && !terms.length) { return; }
-        this.model = { ...model, since, reserved: terms };
+        this.model = { ...model, since, reserved: terms, plan: model.plan && withReserved(model.plan, model.estimate, terms) };
         this.draw(false);
     }
 
@@ -198,14 +200,18 @@ class Explorer implements vscode.CodeLensProvider {
     /** An open map goes along when you open a file of another project. */
     async follow(file: string) {
         if (!this.panel || !this.dir) { return; }
-        const inside = this.model?.project.resources.some(r => path.resolve(folderOf(this.dir!), r.file) === file);
-        const root = inside ? undefined : projectOf(file);
+        const root = this.shows(file) ? undefined : projectOf(file);
         if (root && root !== this.dir) { await this.open(root, false); }
     }
 
+    /** Modules can be in another folder than the project that is open. */
+    private shows(file: string) { return !!this.dir && !!this.model?.project.resources.some(r => path.resolve(folderOf(this.dir!), r.file) === file); }
+
     async saved(file: string) {
+        const dir = projectOf(file);
+        if (dir === this.dir || this.shows(file)) { this.setup = 'now'; }
         await this.refresh();
-        const dir = projectOf(file), picture = settings().get('autoGenerateOnSave', true);
+        const picture = settings().get('autoGenerateOnSave', true);
         if (!dir || !picture && !this.budget(dir)?.amount) { return; }
         const model = await this.load(dir);
         void this.warn(model, dir);
@@ -224,6 +230,7 @@ class Explorer implements vscode.CodeLensProvider {
         const amount = (n: number) => money(n, estimate!.currency), show = 'Show what fits';
         if (await vscode.window.showWarningMessage(`${label(dir)} costs ${amount(plan.before)} per month. That is ${amount(plan.before - plan.budget)} over your budget of ${amount(plan.budget)}.`, show)) {
             await this.open(dir, true, { tab: 'budget' });
+            this.show('budget');
         }
     }
 
@@ -240,14 +247,14 @@ class Explorer implements vscode.CodeLensProvider {
 
     /** Fills the plan in without saving, and opens the old code next to the new. */
     private async applyPlan(dir: string) {
-        const { project, plan } = this.model ?? {};
-        if (!project || !plan?.changes.length) { return; }
+        const { project } = this.model ?? {}, plan = this.model?.plan && choose(this.model.plan, this.setup);
+        if (!project || project.language === 'arm' || !plan?.changes.some(c => c.sets.length)) { return; }
         const at = (file: string) => vscode.Uri.file(path.resolve(folderOf(dir), file));
         const names = [...new Set(plan.changes.map(c => project.resources.find(r => r.address === c.address)!.file))];
         const documents = new Map(await Promise.all(names.map(async f => [f, await vscode.workspace.openTextDocument(at(f))] as const)));
         if ([...documents.values()].some(d => d.isDirty)) { throw new Error('Save your files first: the suggestion belongs to the saved code.'); }
         const { files, manual } = edits(project, plan, new Map([...documents].map(([f, d]) => [f, d.getText()])));
-        if (manual.length) { void vscode.window.showWarningMessage(`Change these yourself, because a variable or a shared module sets the size: ${manual.join(', ')}.`); }
+        if (manual.length) { void vscode.window.showWarningMessage(`Change these yourself, because a variable, a parameter or a shared module sets the size: ${manual.join(', ')}.`); }
         if (!files.size) { return; }
         const edit = new vscode.WorkspaceEdit();
         for (const [file, list] of files) {
@@ -263,15 +270,15 @@ class Explorer implements vscode.CodeLensProvider {
     }
 
     async export(kind: 'png' | 'svg') {
-        const dir = this.panel && this.dir ? this.dir : await pickRoot();
+        const open = this.panel && this.dir, setup = open ? this.setup : 'now', dir = open || await pickRoot();
         if (!dir) { return; }
-        const model = await this.load(dir);
-        const suggested = settings().get('outputFileName', 'architecture.png').replace(/\.\w+$/, '') + `.${kind}`;
+        const model = open && this.model?.estimate ? this.model : await this.load(dir);
+        const suggested = settings().get('outputFileName', 'architecture.png').replace(/\.\w+$/, '') + `${model.plan && choose(model.plan, setup).changes.length ? '-suggestion' : ''}.${kind}`;
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(folderOf(dir), suggested)), filters: { [kind.toUpperCase()]: [kind] } });
         if (!target) { return; }
-        await this.write(model, target.fsPath);
-        const open = await vscode.window.showInformationMessage(`Saved ${path.basename(target.fsPath)}`, 'Open');
-        if (open) { await vscode.commands.executeCommand('vscode.open', target); }
+        await this.write(model, target.fsPath, setup);
+        const answer = await vscode.window.showInformationMessage(`Saved ${path.basename(target.fsPath)}`, 'Open');
+        if (answer) { await vscode.commands.executeCommand('vscode.open', target); }
     }
 
     private load(dir: string, read?: Model): Promise<Model> {
@@ -297,32 +304,38 @@ class Explorer implements vscode.CodeLensProvider {
         return { ...model, estimate: priced, plan: budget?.amount ? await fit(model.project, priced, budget, this.snapshotFile, s.get<Usage>('cost.usage', {}), s.get('cost.region', '')) : undefined };
     }
 
-    private drawing(model: Model, title?: string) {
-        const s = settings();
+    private drawing(model: Model, setup: string, title?: string) {
+        const s = settings(), plan = model.plan && choose(model.plan, setup);
         const threshold = s.get<string>('security.severityThreshold', 'medium');
         const graph = buildGraph(model.project, model.estimate, model.findings, {
             exclude: s.get<string[]>('excludeResourceTypes', []), showSku: s.get('showSKULabels', true), showAddresses: s.get('network.showCIDR', true),
-            showLines: s.get('network.showDataFlows', true), showCost: !!model.estimate,
+            showLines: s.get('network.showDataFlows', true), showCost: !!model.estimate, changes: plan?.changes,
             threshold: !s.get('security.showBadges', true) ? 'none' : SEVERITIES.includes(threshold as Severity) ? threshold as Severity : 'low'
         });
         const theme = s.get<string>('theme', 'auto'), kind = vscode.window.activeColorTheme.kind;
         const dark = theme === 'dark' || theme === 'auto' && (kind === vscode.ColorThemeKind.Dark || kind === vscode.ColorThemeKind.HighContrast);
-        return { graph, svg: render(layout(graph), { palette: dark ? DARK : LIGHT, title, estimate: model.estimate }), dark };
+        return { graph, svg: render(layout(graph), { palette: dark ? DARK : LIGHT, title: title && plan?.changes.length ? `${title}, suggestion` : title, estimate: model.estimate && { ...model.estimate, monthly: plan?.after ?? model.estimate.monthly } }), dark };
     }
 
-    private async write(model: Model, file: string) {
-        const { svg } = this.drawing(model, model.project.title);
+    private async write(model: Model, file: string, setup = 'now') {
+        const { svg } = this.drawing(model, setup, model.project.title);
         await fs.promises.writeFile(file, file.endsWith('.svg') ? svg : await toPng(svg));
+    }
+
+    /** Puts a setup on the map. Nothing in the code changes. */
+    private show(setup: string) {
+        this.setup = setup;
+        this.draw(false);
     }
 
     private draw(pricing: boolean) {
         if (!this.panel || !this.model || !this.ready) { return; }
-        const { graph, svg, dark } = this.drawing(this.model);
+        const { graph, svg, dark } = this.drawing(this.model, this.setup);
         const root = this.dir!;
         const files = valueFiles(root);
         const tags = settings().get('compliance.showTagBadges', true) ? settings().get<string[]>('compliance.requiredTags', []) : [];
-        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' }, this.model.plan, this.budget(root)?.keep, this.model.since, this.model.reserved);
-        void this.panel.webview.postMessage({ type: 'show', svg, dark, pricing, view, currency: settings().get('cost.currency', 'USD'), currencies: options('cost.currency', this.context), ...this.start });
+        const view = buildView(this.model.project, graph, this.model.estimate, this.model.findings, tags, { files, file: this.varFile(root) ?? '' }, this.model.plan, this.budget(root)?.keep, this.model.since, this.model.reserved, this.setup);
+        void this.panel.webview.postMessage({ type: 'show', svg, dark, pricing, view, currency: settings().get('cost.currency', 'USD'), currencies: options('cost.currency', this.context), up: !!this.budget(root)?.up, ...this.start });
         this.start = {};
         this.drawSettings();
     }
@@ -376,7 +389,11 @@ class Explorer implements vscode.CodeLensProvider {
             await settings().update('cost.usage', { ...usage, [m.id]: { ...usage[m.id], [m.name]: amount } }, vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
         } else if (m.type === 'budget') {
             const amount = Number(m.amount);
-            if (Number.isFinite(amount) && amount >= 0) { await this.setBudget(dir, { amount, currency: settings().get('cost.currency', 'USD') }); }
+            if (Number.isFinite(amount) && amount >= 0) { this.setup = 'budget'; await this.setBudget(dir, { amount, currency: settings().get('cost.currency', 'USD') }); }
+        } else if (m.type === 'up') {
+            await this.setBudget(dir, { up: !!m.on });
+        } else if (m.type === 'setup') {
+            this.show(String(m.id));
         } else if (m.type === 'apply') {
             await this.applyPlan(dir);
         } else if (m.type === 'keep') {

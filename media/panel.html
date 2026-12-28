@@ -21,6 +21,7 @@
     <button id="side" aria-expanded="true" aria-controls="ledger">Hide costs</button>
   </div>
   <div id="problems" role="alert" hidden></div>
+  <div id="shown" aria-live="polite" hidden></div>
   <div id="map" tabindex="-1" aria-label="Map of the Azure resources"><div id="paper"></div><p id="empty" hidden></p></div>
 </main>
 <aside id="ledger" aria-label="Costs, findings and project">
@@ -44,6 +45,7 @@
   <section id="findings" role="tabpanel" aria-labelledby="tab-findings" hidden></section>
   <section id="budget" role="tabpanel" aria-labelledby="tab-budget" hidden>
     <label>Budget per month <input id="amount" type="number" min="0" step="any" placeholder="none"> <span id="unit"></span></label>
+    <label class="check"><input id="up" type="checkbox"> Must stay up: never cut standby servers or extra copies</label>
     <div id="plan" aria-live="polite"></div>
   </section>
   <section id="project" role="tabpanel" aria-labelledby="tab-project" hidden></section>

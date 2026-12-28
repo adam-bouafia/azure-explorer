@@ -5,9 +5,9 @@ body {
   --map: 'Barlow Semi Condensed', var(--vscode-font-family), sans-serif;
   --line: var(--vscode-panel-border, rgba(128, 128, 128, .35));
   --soft: var(--vscode-descriptionForeground);
-  --track: rgba(63, 131, 184, .16); --bad: #c0272d; --warn: #a35b00; --paper: #fff; --pick: #0f6cbd;
+  --track: rgba(63, 131, 184, .16); --bad: #c0272d; --warn: #a35b00; --good: #1f7a3a; --paper: #fff; --pick: #0f6cbd;
 }
-.dark body { --track: rgba(90, 159, 216, .2); --bad: #ff8a8a; --warn: #eab05c; --paper: #151c23; --pick: #6cb6f0; color-scheme: dark; }
+.dark body { --track: rgba(90, 159, 216, .2); --bad: #ff8a8a; --warn: #eab05c; --good: #6fd08c; --paper: #151c23; --pick: #6cb6f0; color-scheme: dark; }
 .light body { color-scheme: light; }
 /* Light chosen in a dark VS Code, or the other way round: our own colours in place of the editor's. */
 .light body:is(.vscode-dark, .vscode-high-contrast:not(.vscode-high-contrast-light)) {
@@ -42,6 +42,7 @@ button, input, select { font: inherit; color: inherit; }
 #problems { padding: 8px 12px; border-bottom: 1px solid var(--bad); background: var(--vscode-inputValidation-errorBackground, transparent); }
 #problems p { margin: 0 0 4px; font-weight: 600; }
 #problems button { display: block; }
+#shown { display: flex; flex-wrap: wrap; gap: 2px 16px; padding: 7px 12px; border-bottom: 1px solid var(--good); background: rgba(80, 160, 80, .14); }
 #map { position: relative; flex: 1; overflow: hidden; background: var(--paper); cursor: grab; touch-action: none; }
 #map.moving { cursor: grabbing; }
 #paper { position: absolute; transform-origin: 0 0; }
@@ -100,6 +101,20 @@ h2 + p { margin: 0 16px 6px; color: var(--soft); font-size: 12px; }
 #budget h2, #budget h2 + p, #budget .plain { margin-left: 0; padding-left: 0; }
 #amount { width: 110px; margin: 0 4px; padding: 3px 8px; border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
 .verdict { font-weight: 600; }
+#setups { margin: 0; padding: 0; border: 0; }
+#setups legend { margin: 6px 0 4px; padding: 0; font-weight: 600; }
+.setup { display: grid; grid-template-columns: auto 1fr auto; gap: 0 8px; padding: 8px; border-top: 1px solid var(--line); cursor: pointer; }
+.setup:last-child { border-bottom: 1px solid var(--line); }
+.setup:hover { background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, .1)); }
+.setup:has(:checked) { background: var(--vscode-list-inactiveSelectionBackground, rgba(128, 128, 128, .14)); }
+.setup input { margin: 3px 0 0; accent-color: var(--pick); }
+.setup .amount { font: 600 15px/1.3 var(--map); }
+.setup small { grid-column: 2 / 4; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.setup small b { color: var(--vscode-foreground); font-weight: 600; }
+.setup small.fits { color: var(--good); }
+.setup small.minor { color: var(--warn); }
+#budget .check { display: flex; gap: 6px; align-items: baseline; margin-top: 8px; }
+#budget summary { margin-top: 16px; font-weight: 600; cursor: pointer; }
 #code { max-height: 60vh; margin: 8px 0 6px; padding: 8px 0; overflow: auto; border: 1px solid var(--line); border-radius: 3px; background: var(--vscode-editor-background); font: 12px/1.5 ui-monospace, monospace; }
 #code span { display: block; width: max-content; min-width: 100%; padding: 0 10px; box-sizing: border-box; }
 #code .note { color: var(--soft); font-size: inherit; }

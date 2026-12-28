@@ -28,7 +28,7 @@ export type Expr =
     | { t: 'raw'; src: string };
 
 /** Where something is in the source. */
-interface Span { from: number; to: number }
+export interface Span { from: number; to: number }
 export interface Block { type: string; labels: string[]; line: number; body: Body; span: Span }
 export interface Body { attrs: Record<string, Expr>; blocks: Block[]; /** `value` is where the part after the = starts. */ spans: Record<string, Span & { value: number }> }
 
